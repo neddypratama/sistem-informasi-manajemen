@@ -10,6 +10,7 @@ var __metadata = (this && this.__metadata) || function (k, v) {
 import { Injectable } from '@nestjs/common';
 import { Prisma, ClientType } from '@prisma/client';
 import { PrismaService } from '../../database/prisma.service.js';
+import { PAK_PRI_DEFAULT_CLIENT_ID, buildAsetCurahSummary, classifyPakPriKasTransactions, computeClientBalanceDeltas, computePakPriHistoricalBalance, round2, } from './curah-aset.helper.js';
 export const COMMODITY_MAP = [
     { key: 'telur_horn', name: 'Telur Horn', salesKatId: 1, hppKatId: 90 },
     { key: 'telur_bebek', name: 'Telur Bebek', salesKatId: 2, hppKatId: 91 },
@@ -25,6 +26,45 @@ let ReportsService = class ReportsService {
     prisma;
     constructor(prisma) {
         this.prisma = prisma;
+    }
+    async fetchCompletedTxsSince(cutoff, inclusiveStart) {
+        return this.prisma.transaksi.findMany({
+            where: {
+                status: 'SELESAI',
+                tanggal: inclusiveStart ? { gte: cutoff } : { gt: cutoff },
+            },
+            select: {
+                id: true,
+                tanggal: true,
+                type: true,
+                paymentMethod: true,
+                clientId: true,
+                subtotal: true,
+                diskon: true,
+                total: true,
+                details: {
+                    select: {
+                        subtotal: true,
+                        kategoriId: true,
+                        barang: {
+                            select: {
+                                id: true,
+                                jenisId: true,
+                                name: true,
+                                jenis: { select: { name: true } },
+                            },
+                        },
+                        kategori: {
+                            select: {
+                                id: true,
+                                name: true,
+                                detailKategori: { select: { name: true, type: true } },
+                            },
+                        },
+                    },
+                },
+            },
+        });
     }
     async getLabaRugi(startDate, endDate) {
         const now = new Date();
@@ -226,27 +266,56 @@ let ReportsService = class ReportsService {
     async getLabaRugiCurah(startDate, endDate) {
         const now = new Date();
         const defaultStart = '2020-01-01';
-        const defaultEnd = now.toISOString().slice(0, 10);
+        const defaultEnd = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
         const sStr = startDate && startDate.trim().length > 0 ? startDate.trim() : defaultStart;
         const eStr = endDate && endDate.trim().length > 0 ? endDate.trim() : defaultEnd;
         let dStart = new Date(`${sStr} 00:00:00`);
         let dEnd = new Date(`${eStr} 23:59:59`);
         if (dStart > dEnd) {
-            const tmp = dStart;
             dStart = new Date(`${eStr} 00:00:00`);
             dEnd = new Date(`${sStr} 23:59:59`);
         }
         const start = dStart;
         const end = dEnd;
         const salesCurah = await this.prisma.$queryRaw `
-      SELECT 
-        COALESCE(SUM(CASE WHEN t.type = 'RETUR_PENJUALAN' THEN -dt.subtotal ELSE dt.subtotal END), 0) as total_penjualan,
+      SELECT
+        COALESCE(SUM(
+          CASE WHEN t.type = 'RETUR_PENJUALAN' THEN -1 ELSE 1 END *
+          GREATEST(0, CASE WHEN t.subtotal > 0 THEN dt.subtotal - (dt.subtotal / t.subtotal) * COALESCE(t.diskon, 0) ELSE dt.subtotal END)
+        ), 0) as total_penjualan,
         COALESCE(SUM(CASE WHEN t.type = 'RETUR_PENJUALAN' THEN -dt.qty ELSE dt.qty END), 0) as total_qty
       FROM detail_transaksis dt
       JOIN transaksis t ON t.id = dt.transaksi_id
-      WHERE dt.kategori_id = 8
-        AND t.status = 'SELESAI'
+      JOIN barangs b ON b.id = dt.barang_id
+      LEFT JOIN jenis_barangs jb ON jb.id = b.jenis_id
+      WHERE t.status = 'SELESAI'
+        AND t.type IN ('PENJUALAN', 'RETUR_PENJUALAN')
+        AND (dt.kategori_id = 8 OR dt.kategori_id = 89 OR b.jenis_id = 9 OR LOWER(COALESCE(jb.name, '')) LIKE '%curah%' OR LOWER(COALESCE(b.name, '')) LIKE '%curah%')
+        AND NOT (b.id = 135 OR LOWER(TRIM(b.name)) LIKE '%doc/pullet%')
         AND t.tanggal BETWEEN ${start} AND ${end}
+    `;
+        const docPulletTxsRaw = await this.prisma.$queryRaw `
+      SELECT
+        t.id as transaksi_id,
+        t.invoice,
+        t.tanggal,
+        t.payment_method,
+        t.keterangan,
+        COALESCE(SUM(
+          CASE WHEN t.type = 'RETUR_PENJUALAN' THEN -1 ELSE 1 END *
+          GREATEST(0, CASE WHEN t.subtotal > 0 THEN dt.subtotal - (dt.subtotal / t.subtotal) * COALESCE(t.diskon, 0) ELSE dt.subtotal END)
+        ), 0) as total_penjualan,
+        COALESCE(SUM(CASE WHEN t.type = 'RETUR_PENJUALAN' THEN -dt.qty ELSE dt.qty END), 0) as total_qty,
+        COALESCE(SUM(CASE WHEN t.type = 'RETUR_PENJUALAN' THEN -dt.total_hpp ELSE dt.total_hpp END), 0) as total_hpp
+      FROM detail_transaksis dt
+      JOIN transaksis t ON t.id = dt.transaksi_id
+      JOIN barangs b ON b.id = dt.barang_id
+      WHERE t.status = 'SELESAI'
+        AND t.type IN ('PENJUALAN', 'RETUR_PENJUALAN')
+        AND (b.id = 135 OR LOWER(TRIM(b.name)) LIKE '%doc/pullet%')
+        AND t.tanggal BETWEEN ${start} AND ${end}
+      GROUP BY t.id, t.invoice, t.tanggal, t.payment_method, t.keterangan
+      ORDER BY t.tanggal ASC, t.id ASC
     `;
         const hppCurah = await this.prisma.$queryRaw `
       SELECT COALESCE(SUM(jd.debit - jd.kredit), 0) as total_hpp
@@ -265,20 +334,27 @@ let ReportsService = class ReportsService {
       JOIN barangs b ON b.id = sb.barang_id
       JOIN jenis_barangs jb ON jb.id = b.jenis_id
       WHERE (jb.name = 'Pakan Curah' OR jb.id = 9)
+        AND NOT (b.id = 135 OR LOWER(TRIM(b.name)) LIKE '%doc/pullet%')
         AND sb.qty_sisa > 0
     `;
         const barangSales = await this.prisma.$queryRaw `
       SELECT 
         b.id as barang_id,
         b.name as barang,
-        COALESCE(SUM(dt.qty), 0) as qty_jual,
-        COALESCE(SUM(dt.subtotal), 0) as penjualan,
-        COALESCE(SUM(dt.total_hpp), 0) as hpp
+        COALESCE(SUM(CASE WHEN t.type = 'RETUR_PENJUALAN' THEN -dt.qty ELSE dt.qty END), 0) as qty_jual,
+        COALESCE(SUM(
+          CASE WHEN t.type = 'RETUR_PENJUALAN' THEN -1 ELSE 1 END *
+          GREATEST(0, CASE WHEN t.subtotal > 0 THEN dt.subtotal - (dt.subtotal / t.subtotal) * COALESCE(t.diskon, 0) ELSE dt.subtotal END)
+        ), 0) as penjualan,
+        COALESCE(SUM(CASE WHEN t.type = 'RETUR_PENJUALAN' THEN -dt.total_hpp ELSE dt.total_hpp END), 0) as hpp
       FROM detail_transaksis dt
       JOIN transaksis t ON t.id = dt.transaksi_id
       JOIN barangs b ON b.id = dt.barang_id
-      WHERE dt.kategori_id = 8
-        AND t.status = 'SELESAI'
+      LEFT JOIN jenis_barangs jb ON jb.id = b.jenis_id
+      WHERE t.status = 'SELESAI'
+        AND t.type IN ('PENJUALAN', 'RETUR_PENJUALAN')
+        AND (dt.kategori_id = 8 OR dt.kategori_id = 89 OR b.jenis_id = 9 OR LOWER(COALESCE(jb.name, '')) LIKE '%curah%' OR LOWER(COALESCE(b.name, '')) LIKE '%curah%')
+        AND NOT (b.id = 135 OR LOWER(TRIM(b.name)) LIKE '%doc/pullet%')
         AND t.tanggal BETWEEN ${start} AND ${end}
       GROUP BY b.id, b.name
       ORDER BY penjualan DESC
@@ -297,14 +373,87 @@ let ReportsService = class ReportsService {
                 marginPersen: Number(margin.toFixed(2)),
             };
         });
-        const penjualan = Number(salesCurah[0]?.total_penjualan || 0);
-        const hppFromJurnal = Number(hppCurah[0]?.total_hpp || 0);
-        const hppFromDetails = barangSales.reduce((acc, curr) => acc + Number(curr.hpp || 0), 0);
+        const penjualanDocPullet = round2(docPulletTxsRaw.reduce((acc, row) => acc + Number(row.total_penjualan || 0), 0));
+        const qtyDocPulletKg = round2(docPulletTxsRaw.reduce((acc, row) => acc + Number(row.total_qty || 0), 0));
+        const hppDocPullet = round2(docPulletTxsRaw.reduce((acc, row) => acc + Number(row.total_hpp || 0), 0));
+        const penjualan = round2(Number(salesCurah[0]?.total_penjualan || 0));
+        const hppFromJurnal = round2(Math.max(0, Number(hppCurah[0]?.total_hpp || 0) - hppDocPullet));
+        const hppFromDetails = round2(barangSales.reduce((acc, curr) => acc + Number(curr.hpp || 0), 0));
         const hpp = hppFromJurnal > 0 ? hppFromJurnal : hppFromDetails;
-        const labaKotor = penjualan - hpp;
+        const labaKotor = round2(penjualan - hpp);
         const margin = penjualan > 0 ? (labaKotor / penjualan) * 100 : 0;
+        const pakPriClient = await this.prisma.client.findFirst({
+            where: {
+                OR: [{ id: BigInt(PAK_PRI_DEFAULT_CLIENT_ID) }, { name: { contains: 'supriyadi' } }],
+            },
+            select: { id: true, name: true, saldoHutang: true, saldoPiutang: true },
+        });
+        const pakPriId = pakPriClient ? pakPriClient.id : BigInt(PAK_PRI_DEFAULT_CLIENT_ID);
+        const pakPriIdStr = pakPriId.toString();
+        const [txsSinceStart, kasPakPriTxs] = await Promise.all([
+            this.fetchCompletedTxsSince(start, true),
+            this.prisma.transaksi.findMany({
+                where: {
+                    clientId: pakPriId,
+                    status: 'SELESAI',
+                    type: { in: ['KAS_MASUK', 'KAS_KELUAR'] },
+                    tanggal: { gte: start, lte: end },
+                },
+                orderBy: [{ tanggal: 'asc' }, { id: 'asc' }],
+                select: {
+                    id: true,
+                    invoice: true,
+                    tanggal: true,
+                    type: true,
+                    paymentMethod: true,
+                    total: true,
+                    keterangan: true,
+                    details: {
+                        select: {
+                            subtotal: true,
+                            kategori: {
+                                select: {
+                                    name: true,
+                                    detailKategori: { select: { type: true } },
+                                },
+                            },
+                        },
+                    },
+                },
+            }),
+        ]);
+        const txsAfterEnd = txsSinceStart.filter((tx) => tx.tanggal > end);
+        const liveHutang = Number(pakPriClient?.saldoHutang || 0);
+        const livePiutang = Number(pakPriClient?.saldoPiutang || 0);
+        const saldoAwalHist = computePakPriHistoricalBalance(liveHutang, livePiutang, txsSinceStart, pakPriIdStr);
+        const saldoAkhirHist = computePakPriHistoricalBalance(liveHutang, livePiutang, txsAfterEnd, pakPriIdStr);
+        const kasSummary = classifyPakPriKasTransactions(kasPakPriTxs);
+        const docRincian = docPulletTxsRaw
+            .filter((r) => Number(r.total_penjualan || 0) !== 0)
+            .map((r) => ({
+            id: `doc-${r.transaksi_id.toString()}`,
+            invoice: r.invoice,
+            tanggal: r.tanggal instanceof Date ? r.tanggal.toISOString() : String(r.tanggal),
+            paymentMethod: r.payment_method || 'TUNAI',
+            nominal: round2(Number(r.total_penjualan || 0)),
+            keterangan: r.keterangan?.trim() || `Penjualan DOC/Pullet (${Number(r.total_qty || 0).toLocaleString('id-ID')} Kg)`,
+            kategori: 'Penjualan DOC/Pullet',
+            sumber: 'PENJUALAN_DOC',
+        }));
+        const rincianPemasukan = [...docRincian, ...kasSummary.rincianPemasukan].sort((a, b) => a.tanggal.localeCompare(b.tanggal));
+        const asetCurah = buildAsetCurahSummary({
+            saldoAwal: saldoAwalHist.saldoNet,
+            saldoAkhirHistorical: saldoAkhirHist.saldoNet,
+            jualKotor: penjualan,
+            jualKotorKg: Number(salesCurah[0]?.total_qty || 0),
+            gantiRugi: kasSummary.gantiRugiTotal,
+            pengeluaran: kasSummary.pengeluaranTotal,
+            penjualanDocPullet,
+            qtyDocPulletKg,
+            kasMasukPakPri: kasSummary.kasMasukTotal,
+        });
         return {
-            periode: { startDate, endDate },
+            periode: { startDate: sStr, endDate: eStr },
             penjualanCurah: penjualan,
             hppCurah: hpp,
             labaKotorCurah: labaKotor,
@@ -315,6 +464,10 @@ let ReportsService = class ReportsService {
                 totalNilaiRupiah: Number(stokCurah[0]?.total_nilai_stok || 0),
             },
             rincianBarang,
+            asetCurah,
+            rincianPemasukan,
+            rincianPengeluaran: kasSummary.rincianPengeluaran,
+            rincianGantiRugi: kasSummary.rincianGantiRugi,
         };
     }
     async getBonTitipan(search, type, status) {
@@ -643,131 +796,10 @@ let ReportsService = class ReportsService {
                     saldoHutang: true,
                 },
             });
-            const pakPriClient = allClients.find((c) => c.id === 241n || c.name.toLowerCase().includes('supriyadi'));
-            const pakPriIdStr = pakPriClient ? pakPriClient.id.toString() : '241';
-            const txsAfter = await this.prisma.transaksi.findMany({
-                where: {
-                    status: 'SELESAI',
-                    tanggal: { gt: asOfDate },
-                },
-                select: {
-                    id: true,
-                    type: true,
-                    paymentMethod: true,
-                    clientId: true,
-                    subtotal: true,
-                    diskon: true,
-                    total: true,
-                    details: {
-                        select: {
-                            subtotal: true,
-                            kategoriId: true,
-                            barang: {
-                                select: {
-                                    jenisId: true,
-                                    name: true,
-                                    jenis: { select: { name: true } },
-                                },
-                            },
-                            kategori: {
-                                select: {
-                                    id: true,
-                                    name: true,
-                                    detailKategori: { select: { name: true, type: true } },
-                                },
-                            },
-                        },
-                    },
-                },
-            });
-            const deltaHutang = new Map();
-            const deltaPiutang = new Map();
-            for (const t of txsAfter) {
-                const cId = t.clientId ? t.clientId.toString() : null;
-                const tot = Number(t.total || 0);
-                const txSub = Number(t.subtotal || 0);
-                const txDisc = Number(t.diskon || 0);
-                let curahNet = 0;
-                for (const d of t.details) {
-                    const kId = d.kategoriId ? Number(d.kategoriId) : 0;
-                    const jId = d.barang?.jenisId ? Number(d.barang.jenisId) : 0;
-                    const jName = (d.barang?.jenis?.name || '').toLowerCase();
-                    const bName = (d.barang?.name || '').toLowerCase();
-                    const isCurah = kId === 8 ||
-                        kId === 89 ||
-                        jId === 9 ||
-                        jName.includes('curah') ||
-                        bName.includes('curah');
-                    if (isCurah) {
-                        const sub = Number(d.subtotal || 0);
-                        const itemDisc = txSub > 0 ? (sub / txSub) * txDisc : 0;
-                        curahNet += Math.max(0, sub - itemDisc);
-                    }
-                }
-                const nonCurahTot = Math.max(0, tot - curahNet);
-                if (t.type === 'PEMBELIAN') {
-                    if (t.paymentMethod === 'KREDIT_BON' && cId && nonCurahTot > 0) {
-                        deltaHutang.set(cId, (deltaHutang.get(cId) || 0) + nonCurahTot);
-                    }
-                }
-                else if (t.type === 'PENJUALAN') {
-                    if (t.paymentMethod === 'KREDIT_BON' && cId) {
-                        deltaPiutang.set(cId, (deltaPiutang.get(cId) || 0) + tot);
-                    }
-                    if (curahNet > 0) {
-                        deltaHutang.set(pakPriIdStr, (deltaHutang.get(pakPriIdStr) || 0) + curahNet);
-                    }
-                }
-                else if (t.type === 'RETUR_PEMBELIAN') {
-                    if (t.paymentMethod === 'KREDIT_BON' && cId && nonCurahTot > 0) {
-                        deltaHutang.set(cId, (deltaHutang.get(cId) || 0) - nonCurahTot);
-                    }
-                }
-                else if (t.type === 'RETUR_PENJUALAN') {
-                    if (t.paymentMethod === 'KREDIT_BON' && cId) {
-                        deltaPiutang.set(cId, (deltaPiutang.get(cId) || 0) - tot);
-                    }
-                    if (curahNet > 0) {
-                        deltaHutang.set(pakPriIdStr, (deltaHutang.get(pakPriIdStr) || 0) - curahNet);
-                    }
-                }
-                else if (t.type === 'KAS_KELUAR' && cId) {
-                    for (const d of t.details) {
-                        const dType = d.kategori?.detailKategori?.type;
-                        const sub = Number(d.subtotal || 0);
-                        if (dType === 'Liabilitas' ||
-                            d.kategori?.name?.includes('Hutang') ||
-                            d.kategori?.name?.includes('Saldo')) {
-                            deltaHutang.set(cId, (deltaHutang.get(cId) || 0) - sub);
-                        }
-                        else if (dType === 'Aset' ||
-                            d.kategori?.name?.includes('Piutang')) {
-                            deltaPiutang.set(cId, (deltaPiutang.get(cId) || 0) + sub);
-                        }
-                        else {
-                            deltaHutang.set(cId, (deltaHutang.get(cId) || 0) - sub);
-                        }
-                    }
-                }
-                else if (t.type === 'KAS_MASUK' && cId) {
-                    for (const d of t.details) {
-                        const dType = d.kategori?.detailKategori?.type;
-                        const sub = Number(d.subtotal || 0);
-                        if (dType === 'Aset' ||
-                            d.kategori?.name?.includes('Piutang')) {
-                            deltaPiutang.set(cId, (deltaPiutang.get(cId) || 0) - sub);
-                        }
-                        else if (dType === 'Liabilitas' ||
-                            d.kategori?.name?.includes('Hutang') ||
-                            d.kategori?.name?.includes('Saldo')) {
-                            deltaHutang.set(cId, (deltaHutang.get(cId) || 0) + sub);
-                        }
-                        else {
-                            deltaPiutang.set(cId, (deltaPiutang.get(cId) || 0) - sub);
-                        }
-                    }
-                }
-            }
+            const pakPriClient = allClients.find((c) => c.id === BigInt(PAK_PRI_DEFAULT_CLIENT_ID) || c.name.toLowerCase().includes('supriyadi'));
+            const pakPriIdStr = pakPriClient ? pakPriClient.id.toString() : PAK_PRI_DEFAULT_CLIENT_ID;
+            const txsAfter = await this.fetchCompletedTxsSince(asOfDate, false);
+            const { deltaHutang, deltaPiutang } = computeClientBalanceDeltas(txsAfter, pakPriIdStr);
             clientRows = allClients.map((c) => {
                 const cId = c.id.toString();
                 const dH = deltaHutang.get(cId) || 0;

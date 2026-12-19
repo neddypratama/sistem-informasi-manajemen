@@ -1,4 +1,5 @@
 import { PrismaService } from '../../database/prisma.service.js';
+import { type PakPriKasRincianItem } from './curah-aset.helper.js';
 export declare const COMMODITY_MAP: {
     key: string;
     name: string;
@@ -8,6 +9,7 @@ export declare const COMMODITY_MAP: {
 export declare class ReportsService {
     private prisma;
     constructor(prisma: PrismaService);
+    private fetchCompletedTxsSince;
     getLabaRugi(startDate?: string, endDate?: string): Promise<{
         periode: {
             startDate: string | undefined;
@@ -55,8 +57,8 @@ export declare class ReportsService {
     }>;
     getLabaRugiCurah(startDate?: string, endDate?: string): Promise<{
         periode: {
-            startDate: string | undefined;
-            endDate: string | undefined;
+            startDate: string;
+            endDate: string;
         };
         penjualanCurah: number;
         hppCurah: number;
@@ -75,6 +77,10 @@ export declare class ReportsService {
             labaKotor: number;
             marginPersen: number;
         }[];
+        asetCurah: import("./curah-aset.helper.js").AsetCurahSummary;
+        rincianPemasukan: PakPriKasRincianItem[];
+        rincianPengeluaran: PakPriKasRincianItem[];
+        rincianGantiRugi: PakPriKasRincianItem[];
     }>;
     getBonTitipan(search?: string, type?: string, status?: string): Promise<{
         ringkasan: {

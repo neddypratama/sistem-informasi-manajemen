@@ -49,8 +49,8 @@ export declare class ReportsController {
     }>;
     getLabaRugiCurah(startDate?: string, endDate?: string): Promise<{
         periode: {
-            startDate: string | undefined;
-            endDate: string | undefined;
+            startDate: string;
+            endDate: string;
         };
         penjualanCurah: number;
         hppCurah: number;
@@ -69,6 +69,10 @@ export declare class ReportsController {
             labaKotor: number;
             marginPersen: number;
         }[];
+        asetCurah: import("./curah-aset.helper.js").AsetCurahSummary;
+        rincianPemasukan: import("./curah-aset.helper.js").PakPriKasRincianItem[];
+        rincianPengeluaran: import("./curah-aset.helper.js").PakPriKasRincianItem[];
+        rincianGantiRugi: import("./curah-aset.helper.js").PakPriKasRincianItem[];
     }>;
     getBonTitipan(search?: string, type?: string, status?: string): Promise<{
         ringkasan: {
