@@ -570,7 +570,7 @@ export const LabaRugiCurahPage: React.FC = () => {
 
         <div className="bg-gradient-to-br from-slate-800 to-slate-900 p-5 rounded-2xl text-white shadow-md">
           <div className="flex items-center justify-between text-slate-300">
-            <span className="text-xs font-bold uppercase tracking-wider">Saldo Akhir & Laba Aset</span>
+            <span className="text-xs font-bold uppercase tracking-wider">Saldo Akhir</span>
             <Boxes className="w-4 h-4 text-amber-400" />
           </div>
           <p className="text-2xl font-black font-mono mt-2">
@@ -582,7 +582,7 @@ export const LabaRugiCurahPage: React.FC = () => {
                 asetCurah.laba >= 0 ? 'text-emerald-300' : 'text-rose-300'
               }`}
             >
-              Laba: {formatRupiah(asetCurah.laba)}
+              Penambahan: {formatRupiah(asetCurah.laba)}
             </span>
             <span className="text-slate-300">
               Stok: {formatNumber(stokFisik.totalQtyKg)} Kg
@@ -849,7 +849,7 @@ export const LabaRugiCurahPage: React.FC = () => {
             {/* Laba */}
             <div className="px-5 py-3.5 bg-white flex items-center justify-between gap-4">
               <div>
-                <p className="font-bold text-slate-900">Laba (Perubahan Saldo)</p>
+                <p className="font-bold text-slate-900">Penambahan Hutang  BP</p>
                 <p className="text-xs text-slate-500">Saldo Akhir − Saldo Awal periode</p>
               </div>
               <span
