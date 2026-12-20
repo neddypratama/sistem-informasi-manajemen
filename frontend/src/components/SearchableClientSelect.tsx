@@ -1,5 +1,6 @@
 import React, { useState, useRef, useEffect, useMemo } from 'react';
 import { Search, X, Check, User, ChevronDown } from 'lucide-react';
+import { formatRupiah } from '../lib/export-utils';
 
 export interface ClientItem {
   id: number | string;
@@ -72,14 +73,6 @@ export const SearchableClientSelect: React.FC<SearchableClientSelectProps> = ({
     );
   }, [clients, search]);
 
-  const formatRupiah = (val?: number) => {
-    return new Intl.NumberFormat('id-ID', {
-      style: 'currency',
-      currency: 'IDR',
-      maximumFractionDigits: 0,
-    }).format(Number(val) || 0);
-  };
-
   const handleSelect = (c: ClientItem) => {
     onChange(String(c.id), c);
     setIsOpen(false);
@@ -133,14 +126,15 @@ export const SearchableClientSelect: React.FC<SearchableClientSelectProps> = ({
             {selectedClient && !disabled && (
               <button
                 type="button"
+                aria-label="Hapus pilihan mitra"
                 onClick={handleClear}
-                className="p-1 hover:bg-slate-100 rounded text-slate-400 hover:text-slate-600"
+                className="p-1 hover:bg-slate-100 rounded text-slate-400 hover:text-slate-600 cursor-pointer"
               >
-                <X className="w-3.5 h-3.5" />
+                <X aria-hidden="true" className="w-3.5 h-3.5" />
               </button>
             )}
             {!disabled && (
-              <ChevronDown className={`w-4 h-4 text-slate-400 transition-transform ${isOpen ? 'rotate-180' : ''}`} />
+              <ChevronDown aria-hidden="true" className={`w-4 h-4 text-slate-400 transition-transform ${isOpen ? 'rotate-180' : ''}`} />
             )}
           </div>
         </div>

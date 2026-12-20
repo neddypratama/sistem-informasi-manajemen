@@ -10,6 +10,7 @@ var __metadata = (this && this.__metadata) || function (k, v) {
 import { Injectable } from '@nestjs/common';
 import { Prisma, ClientType } from '@prisma/client';
 import { PrismaService } from '../../database/prisma.service.js';
+import { normalizeDateRange } from '../../common/utils/date-range.util.js';
 import { PAK_PRI_DEFAULT_CLIENT_ID, buildAsetCurahSummary, classifyPakPriKasTransactions, computeClientBalanceDeltas, computePakPriHistoricalBalance, round2, } from './curah-aset.helper.js';
 export const COMMODITY_MAP = [
     { key: 'telur_horn', name: 'Telur Horn', salesKatId: 1, hppKatId: 90 },
@@ -67,18 +68,9 @@ let ReportsService = class ReportsService {
         });
     }
     async getLabaRugi(startDate, endDate) {
-        const now = new Date();
         const defaultStart = '2020-01-01';
-        const defaultEnd = now.toISOString().slice(0, 10);
-        const sStr = startDate && startDate.trim().length > 0 ? startDate.trim() : defaultStart;
-        const eStr = endDate && endDate.trim().length > 0 ? endDate.trim() : defaultEnd;
-        let dStart = new Date(`${sStr} 00:00:00`);
-        let dEnd = new Date(`${eStr} 23:59:59`);
-        if (dStart > dEnd) {
-            const tmp = dStart;
-            dStart = new Date(`${eStr} 00:00:00`);
-            dEnd = new Date(`${sStr} 23:59:59`);
-        }
+        const defaultEnd = new Date().toISOString().slice(0, 10);
+        const { start: dStart, end: dEnd } = normalizeDateRange(startDate?.trim() || defaultStart, endDate?.trim() || defaultEnd);
         const start = dStart;
         const end = dEnd;
         const salesResult = await this.prisma.$queryRaw `
@@ -267,14 +259,9 @@ let ReportsService = class ReportsService {
         const now = new Date();
         const defaultStart = '2020-01-01';
         const defaultEnd = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
-        const sStr = startDate && startDate.trim().length > 0 ? startDate.trim() : defaultStart;
-        const eStr = endDate && endDate.trim().length > 0 ? endDate.trim() : defaultEnd;
-        let dStart = new Date(`${sStr} 00:00:00`);
-        let dEnd = new Date(`${eStr} 23:59:59`);
-        if (dStart > dEnd) {
-            dStart = new Date(`${eStr} 00:00:00`);
-            dEnd = new Date(`${sStr} 23:59:59`);
-        }
+        const sStr = startDate?.trim() || defaultStart;
+        const eStr = endDate?.trim() || defaultEnd;
+        const { start: dStart, end: dEnd } = normalizeDateRange(sStr, eStr);
         const start = dStart;
         const end = dEnd;
         const salesCurah = await this.prisma.$queryRaw `
@@ -563,24 +550,14 @@ let ReportsService = class ReportsService {
     async getNeracaSaldo(startDate, endDate, mode = 'gross') {
         const reportMode = mode === 'net' ? 'net' : 'gross';
         let dateFilter = Prisma.sql `WHERE (t.status IS NULL OR t.status != 'BATAL')`;
-        const sStr = startDate && startDate.trim().length > 0 ? startDate.trim() : null;
-        const eStr = endDate && endDate.trim().length > 0 ? endDate.trim() : null;
-        if (sStr && eStr) {
-            let dStart = new Date(`${sStr} 00:00:00`);
-            let dEnd = new Date(`${eStr} 23:59:59`);
-            if (dStart > dEnd) {
-                const tmp = dStart;
-                dStart = new Date(`${eStr} 00:00:00`);
-                dEnd = new Date(`${sStr} 23:59:59`);
-            }
+        const { start: dStart, end: dEnd } = normalizeDateRange(startDate, endDate);
+        if (dStart && dEnd) {
             dateFilter = Prisma.sql `WHERE (t.status IS NULL OR t.status != 'BATAL') AND ju.tanggal BETWEEN ${dStart} AND ${dEnd}`;
         }
-        else if (sStr) {
-            const dStart = new Date(`${sStr} 00:00:00`);
+        else if (dStart) {
             dateFilter = Prisma.sql `WHERE (t.status IS NULL OR t.status != 'BATAL') AND ju.tanggal >= ${dStart}`;
         }
-        else if (eStr) {
-            const dEnd = new Date(`${eStr} 23:59:59`);
+        else if (dEnd) {
             dateFilter = Prisma.sql `WHERE (t.status IS NULL OR t.status != 'BATAL') AND ju.tanggal <= ${dEnd}`;
         }
         const rows = await this.prisma.$queryRaw `
@@ -1055,23 +1032,9 @@ let ReportsService = class ReportsService {
         const limit = query?.limit || 25;
         const skip = (page - 1) * limit;
         const where = {};
-        const sStr = query?.startDate && query.startDate.trim().length > 0 ? query.startDate.trim() : null;
-        const eStr = query?.endDate && query.endDate.trim().length > 0 ? query.endDate.trim() : null;
-        if (sStr && eStr) {
-            let dStart = new Date(`${sStr} 00:00:00`);
-            let dEnd = new Date(`${eStr} 23:59:59`);
-            if (dStart > dEnd) {
-                const tmp = dStart;
-                dStart = new Date(`${eStr} 00:00:00`);
-                dEnd = new Date(`${sStr} 23:59:59`);
-            }
-            where.tanggal = { gte: dStart, lte: dEnd };
-        }
-        else if (sStr) {
-            where.tanggal = { gte: new Date(`${sStr} 00:00:00`) };
-        }
-        else if (eStr) {
-            where.tanggal = { lte: new Date(`${eStr} 23:59:59`) };
+        const { prismaFilter } = normalizeDateRange(query?.startDate, query?.endDate);
+        if (prismaFilter) {
+            where.tanggal = prismaFilter;
         }
         const notBatalCondition = {
             OR: [

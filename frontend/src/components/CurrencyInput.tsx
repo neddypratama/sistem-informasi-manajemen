@@ -206,6 +206,12 @@ export const CurrencyInput: React.FC<CurrencyInputProps> = ({
     }
   };
 
+  const hasCustomFocusRing =
+    className.includes('focus:ring') || className.includes('focus-visible:ring');
+  const inputClassName = `tabular-nums focus-visible:outline-none ${
+    hasCustomFocusRing ? '' : 'focus-visible:ring-2 focus-visible:ring-emerald-500 '
+  }${className}`.trim();
+
   return (
     <input
       ref={inputRef}
@@ -221,7 +227,7 @@ export const CurrencyInput: React.FC<CurrencyInputProps> = ({
       required={required}
       disabled={disabled}
       autoFocus={autoFocus}
-      className={className}
+      className={inputClassName}
     />
   );
 };

@@ -1,6 +1,6 @@
 import { IsOptional, IsString, IsEnum, IsNumber } from 'class-validator';
 import { Type } from 'class-transformer';
-import { TransaksiType, TransaksiStatus } from '@prisma/client';
+import { TransaksiStatus } from '@prisma/client';
 
 export class QueryTransaksiDto {
   @IsOptional()

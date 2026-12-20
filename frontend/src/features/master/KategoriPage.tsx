@@ -4,6 +4,7 @@ import { apiClient } from '../../lib/api-client';
 import { SearchableSelect } from '../../components/SearchableSelect';
 import { ExportButtonGroup } from '../../components/ExportButtonGroup';
 import { exportToExcel } from '../../lib/export-utils';
+import { QueryErrorAlert } from '../../components/QueryErrorAlert';
 import {
   Tag,
   Search,
@@ -29,6 +30,9 @@ export const KategoriPage: React.FC = () => {
   const [detailItem, setDetailItem] = useState<any | null>(null);
   const [editItem, setEditItem] = useState<any | null>(null);
   const [deleteItem, setDeleteItem] = useState<any | null>(null);
+  const [formError, setFormError] = useState<string | null>(null);
+  const [editError, setEditError] = useState<string | null>(null);
+  const [exportError, setExportError] = useState<string | null>(null);
 
   // Add form state
   const [formName, setFormName] = useState('');
@@ -44,7 +48,13 @@ export const KategoriPage: React.FC = () => {
   const [editIsActive, setEditIsActive] = useState(true);
 
   // 1. Fetch Kategoris
-  const { data: kategoriData, isLoading } = useQuery({
+  const {
+    data: kategoriData,
+    isLoading,
+    isError,
+    error,
+    refetch,
+  } = useQuery({
     queryKey: ['kategoris', search, selectedDk, selectedStatus],
     queryFn: async () => {
       let url = `/master/kategoris?limit=150`;
@@ -77,11 +87,9 @@ export const KategoriPage: React.FC = () => {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['kategoris'] });
+      setFormError(null);
       setIsAddOpen(false);
       resetAddForm();
-    },
-    onError: (err: any) => {
-      alert(`Gagal menambah kategori: ${err?.message || 'Terjadi kesalahan sistem'}`);
     },
   });
 
@@ -91,10 +99,8 @@ export const KategoriPage: React.FC = () => {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['kategoris'] });
+      setEditError(null);
       setEditItem(null);
-    },
-    onError: (err: any) => {
-      alert(`Gagal mengupdate kategori: ${err?.message || 'Terjadi kesalahan sistem'}`);
     },
   });
 
@@ -106,9 +112,6 @@ export const KategoriPage: React.FC = () => {
       queryClient.invalidateQueries({ queryKey: ['kategoris'] });
       setDeleteItem(null);
     },
-    onError: (err: any) => {
-      alert(`Gagal menonaktifkan kategori: ${err?.message || 'Terjadi kesalahan sistem'}`);
-    },
   });
 
   const resetAddForm = () => {
@@ -118,7 +121,21 @@ export const KategoriPage: React.FC = () => {
     setFormDeskripsi('');
   };
 
+  const handleOpenAdd = () => {
+    setFormError(null);
+    createMutation.reset();
+    setIsAddOpen(true);
+  };
+
+  const handleCloseAdd = () => {
+    setFormError(null);
+    createMutation.reset();
+    setIsAddOpen(false);
+  };
+
   const handleOpenEdit = (kat: any) => {
+    setEditError(null);
+    updateMutation.reset();
     setEditItem(kat);
     setEditName(kat.name);
     setEditDetailKategoriId(String(kat.detailKategoriId));
@@ -127,10 +144,28 @@ export const KategoriPage: React.FC = () => {
     setEditIsActive(kat.isActive !== false);
   };
 
+  const handleCloseEdit = () => {
+    setEditError(null);
+    updateMutation.reset();
+    setEditItem(null);
+  };
+
+  const handleOpenDelete = (kat: any) => {
+    deleteMutation.reset();
+    setDeleteItem(kat);
+  };
+
+  const handleCloseDelete = () => {
+    deleteMutation.reset();
+    setDeleteItem(null);
+  };
+
   const handleSaveAdd = (e: React.FormEvent) => {
     e.preventDefault();
+    setFormError(null);
+    createMutation.reset();
     if (!formName.trim() || !formDetailKategoriId) {
-      alert('Nama kategori dan Detail Kategori induk wajib dipilih');
+      setFormError('Nama kategori dan Detail Kategori induk wajib dipilih.');
       return;
     }
     createMutation.mutate({
@@ -143,8 +178,11 @@ export const KategoriPage: React.FC = () => {
 
   const handleSaveEdit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (!editItem) return;
+    setEditError(null);
+    updateMutation.reset();
     if (!editName.trim() || !editDetailKategoriId) {
-      alert('Nama kategori dan Detail Kategori induk wajib dipilih');
+      setEditError('Nama kategori dan Detail Kategori induk wajib dipilih.');
       return;
     }
     updateMutation.mutate({
@@ -160,8 +198,9 @@ export const KategoriPage: React.FC = () => {
   };
 
   const handleExportExcel = () => {
+    setExportError(null);
     if (!items || items.length === 0) {
-      alert('Tidak ada data kategori untuk diekspor');
+      setExportError('Tidak ada data kategori untuk diekspor.');
       return;
     }
 
@@ -197,9 +236,9 @@ export const KategoriPage: React.FC = () => {
     <div className="space-y-6">
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h2 className="text-2xl font-bold text-slate-800 tracking-tight flex items-center space-x-2">
-            <Tag className="w-7 h-7 text-emerald-600" />
+        <div className="min-w-0">
+          <h2 className="text-2xl font-bold text-slate-800 tracking-tight flex items-center gap-2">
+            <Tag aria-hidden="true" className="w-7 h-7 text-emerald-600 shrink-0" />
             <span>Master Kategori (Sub-Akun & Rekening Buku Besar)</span>
           </h2>
           <p className="text-sm text-slate-500 mt-1">
@@ -207,38 +246,43 @@ export const KategoriPage: React.FC = () => {
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-3">
-          <ExportButtonGroup onExportExcel={handleExportExcel} />
+        <div className="flex flex-wrap items-center gap-3 shrink-0">
+          <ExportButtonGroup onExportExcel={handleExportExcel} disabled={isLoading || items.length === 0} />
 
           <div className="bg-emerald-50 border border-emerald-200 px-4 py-2 rounded-xl text-right">
             <p className="text-xs text-emerald-700 font-semibold">Total Sub-Kategori</p>
-            <p className="text-lg font-bold text-emerald-900 font-mono">
-              {isLoading ? '...' : `${total} Kategori`}
+            <p className="text-lg font-bold text-emerald-900 font-mono tabular-nums">
+              {isLoading ? '...' : isError ? '-' : `${total} Kategori`}
             </p>
           </div>
 
           <button
-            onClick={() => setIsAddOpen(true)}
-            className="flex items-center space-x-2 px-4 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold rounded-xl shadow-sm transition-colors text-sm"
+            type="button"
+            onClick={handleOpenAdd}
+            className="flex items-center gap-2 px-4 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold rounded-xl shadow-sm transition-colors text-sm cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:ring-offset-2"
           >
-            <Plus className="w-4 h-4" />
+            <Plus aria-hidden="true" className="w-4 h-4" />
             <span>Tambah Kategori</span>
           </button>
         </div>
       </div>
 
+      {isError && <QueryErrorAlert error={error} onRetry={refetch} />}
+      {exportError && <QueryErrorAlert title="Gagal mengekspor kategori" error={exportError} />}
+
       {/* Filters & Search */}
       <div className="bg-white p-3.5 sm:p-4 rounded-2xl border border-slate-200 shadow-sm flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
-        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 flex-1">
+        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 flex-1 min-w-0">
           {/* Search Box */}
-          <div className="relative flex-1">
-            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-3" />
+          <div className="relative flex-1 min-w-0">
+            <Search aria-hidden="true" className="w-4 h-4 text-slate-400 absolute left-3 top-3" />
             <input
               type="text"
+              aria-label="Cari kode atau nama kategori"
               placeholder="Cari kode atau nama kategori..."
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              className="w-full pl-9 pr-4 py-2 border border-slate-200 rounded-xl text-xs bg-slate-50 focus:outline-none focus:ring-1 focus:ring-emerald-500 min-h-[40px]"
+              className="w-full pl-9 pr-4 py-2 border border-slate-200 rounded-xl text-xs bg-slate-50 focus:outline-none focus:ring-1 focus:ring-emerald-500 focus-visible:ring-2 focus-visible:ring-emerald-500 min-h-[40px]"
             />
           </div>
 
@@ -263,9 +307,10 @@ export const KategoriPage: React.FC = () => {
           {/* Status Filter */}
           <div className="w-full sm:w-52">
             <select
+              aria-label="Filter status kategori"
               value={selectedStatus}
               onChange={(e) => setSelectedStatus(e.target.value)}
-              className="w-full px-3 py-2 border border-slate-200 rounded-xl text-xs font-semibold text-slate-700 bg-slate-50 focus:outline-none focus:ring-1 focus:ring-emerald-500 min-h-[40px]"
+              className="w-full px-3 py-2 border border-slate-200 rounded-xl text-xs font-semibold text-slate-700 bg-slate-50 focus:outline-none focus:ring-1 focus:ring-emerald-500 focus-visible:ring-2 focus-visible:ring-emerald-500 min-h-[40px]"
             >
               <option value="">Semua Status (Aktif & Dihapus)</option>
               <option value="aktif">Aktif (Tidak Dihapus)</option>
@@ -274,7 +319,7 @@ export const KategoriPage: React.FC = () => {
           </div>
         </div>
 
-        <span className="text-xs text-slate-500 font-medium shrink-0 text-right sm:text-left">
+        <span className="text-xs text-slate-500 font-medium shrink-0 text-right sm:text-left tabular-nums">
           Menampilkan {items.length} dari {total} kategori
         </span>
       </div>
@@ -304,7 +349,7 @@ export const KategoriPage: React.FC = () => {
               ) : items.length === 0 ? (
                 <tr>
                   <td colSpan={7} className="p-10 text-center text-slate-400">
-                    Tidak ada kategori yang sesuai dengan filter.
+                    Tidak ada kategori yang sesuai dengan filter saat ini.
                   </td>
                 </tr>
               ) : (
@@ -323,10 +368,10 @@ export const KategoriPage: React.FC = () => {
                           : 'hover:bg-slate-50/80'
                       }`}
                     >
-                    <td className="p-4 text-center font-mono text-slate-400 text-xs">{kat.id}</td>
-                    <td className="p-4 font-mono font-bold text-emerald-700 text-xs">{kat.code || '-'}</td>
+                    <td className="p-4 text-center font-mono tabular-nums text-slate-400 text-xs">{kat.id}</td>
+                    <td className="p-4 font-mono tabular-nums font-bold text-emerald-700 text-xs">{kat.code || '-'}</td>
                     <td className="p-4 font-bold text-slate-800">
-                      <div className="flex items-center gap-2">
+                      <div className="flex items-center gap-2 flex-wrap min-w-0">
                         <span>{kat.name}</span>
                         {isHpp && (
                           <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-amber-100 text-amber-800">
@@ -345,9 +390,11 @@ export const KategoriPage: React.FC = () => {
                         )}
                       </div>
                     </td>
-                    <td className="p-4 text-slate-700 text-xs flex items-center gap-1.5">
-                      <FolderTree className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                      <span>{kat.detailKategori?.name || '-'}</span>
+                    <td className="p-4 text-slate-700 text-xs">
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <FolderTree aria-hidden="true" className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                        <span>{kat.detailKategori?.name || '-'}</span>
+                      </div>
                     </td>
                     <td className="p-4 text-xs font-medium text-slate-600">
                       {isSales
@@ -363,12 +410,12 @@ export const KategoriPage: React.FC = () => {
                     <td className="p-4 text-center">
                       {isActive ? (
                         <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-800">
-                          <CheckCircle className="w-3 h-3" />
+                          <CheckCircle aria-hidden="true" className="w-3 h-3" />
                           <span>Aktif</span>
                         </span>
                       ) : (
                         <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-semibold bg-rose-100 text-rose-800">
-                          <XCircle className="w-3 h-3" />
+                          <XCircle aria-hidden="true" className="w-3 h-3" />
                           <span>Nonaktif</span>
                         </span>
                       )}
@@ -376,25 +423,31 @@ export const KategoriPage: React.FC = () => {
                     <td className="p-4 text-center">
                       <div className="flex items-center justify-center space-x-1">
                         <button
+                          type="button"
                           onClick={() => setDetailItem(kat)}
+                          aria-label={`Lihat detail ${kat.name}`}
                           title="Lihat Detail"
-                          className="p-1.5 text-slate-400 hover:text-emerald-600 hover:bg-emerald-50 rounded-lg transition-colors"
+                          className="p-1.5 text-slate-400 hover:text-emerald-600 hover:bg-emerald-50 rounded-lg transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
                         >
-                          <Eye className="w-4 h-4" />
+                          <Eye aria-hidden="true" className="w-4 h-4" />
                         </button>
                         <button
+                          type="button"
                           onClick={() => handleOpenEdit(kat)}
+                          aria-label={`Edit kategori ${kat.name}`}
                           title="Edit Kategori"
-                          className="p-1.5 text-slate-400 hover:text-blue-600 hover:bg-blue-50 rounded-lg transition-colors"
+                          className="p-1.5 text-slate-400 hover:text-blue-600 hover:bg-blue-50 rounded-lg transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
                         >
-                          <Edit2 className="w-4 h-4" />
+                          <Edit2 aria-hidden="true" className="w-4 h-4" />
                         </button>
                         <button
-                          onClick={() => setDeleteItem(kat)}
+                          type="button"
+                          onClick={() => handleOpenDelete(kat)}
+                          aria-label={`Nonaktifkan kategori ${kat.name}`}
                           title="Nonaktifkan (Soft Delete)"
-                          className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors"
+                          className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500"
                         >
-                          <Trash2 className="w-4 h-4" />
+                          <Trash2 aria-hidden="true" className="w-4 h-4" />
                         </button>
                       </div>
                     </td>
@@ -411,22 +464,31 @@ export const KategoriPage: React.FC = () => {
       {/* MODAL: TAMBAH KATEGORI                                   */}
       {/* ========================================================= */}
       {isAddOpen && (
-        <div className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl shadow-xl w-full max-w-lg border border-slate-100 overflow-hidden animate-in fade-in zoom-in-95 duration-150">
-            <div className="p-5 border-b border-slate-100 flex items-center justify-between">
-              <div className="flex items-center space-x-2">
-                <Tag className="w-5 h-5 text-emerald-600" />
-                <h3 className="font-bold text-slate-800 text-lg">Tambah Kategori Baru</h3>
+        <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl shadow-xl w-full max-w-lg max-h-[90vh] border border-slate-100 flex flex-col overflow-hidden">
+            <div className="p-5 border-b border-slate-100 flex items-center justify-between gap-3">
+              <div className="flex items-center space-x-2 min-w-0">
+                <Tag aria-hidden="true" className="w-5 h-5 text-emerald-600 shrink-0" />
+                <h3 className="font-bold text-slate-800 text-lg truncate">Tambah Kategori Baru</h3>
               </div>
               <button
-                onClick={() => setIsAddOpen(false)}
-                className="p-1 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100"
+                type="button"
+                aria-label="Tutup modal"
+                onClick={handleCloseAdd}
+                className="p-1 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 shrink-0"
               >
-                <X className="w-5 h-5" />
+                <X aria-hidden="true" className="w-5 h-5" />
               </button>
             </div>
 
-            <form onSubmit={handleSaveAdd} className="p-6 space-y-4 text-sm">
+            <form onSubmit={handleSaveAdd} className="p-6 space-y-4 text-sm overflow-y-auto">
+              {(formError || createMutation.isError) && (
+                <QueryErrorAlert
+                  title="Gagal menambah kategori"
+                  error={formError || createMutation.error}
+                />
+              )}
+
               <div>
                 <label className="block text-xs font-semibold text-slate-600 mb-1">
                   Detail Kategori Induk (Header COA) <span className="text-rose-500">*</span>
@@ -485,15 +547,15 @@ export const KategoriPage: React.FC = () => {
               <div className="pt-4 border-t border-slate-100 flex items-center justify-end space-x-3">
                 <button
                   type="button"
-                  onClick={() => setIsAddOpen(false)}
-                  className="px-4 py-2 border border-slate-200 rounded-xl text-slate-600 hover:bg-slate-50 font-semibold"
+                  onClick={handleCloseAdd}
+                  className="px-4 py-2 border border-slate-200 rounded-xl text-slate-600 hover:bg-slate-50 font-semibold cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-400"
                 >
                   Batal
                 </button>
                 <button
                   type="submit"
                   disabled={createMutation.isPending}
-                  className="px-5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl font-semibold shadow-sm transition-colors disabled:opacity-50"
+                  className="px-5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl font-semibold shadow-sm transition-colors disabled:opacity-50 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:ring-offset-2"
                 >
                   {createMutation.isPending ? 'Menyimpan...' : 'Simpan Kategori'}
                 </button>
@@ -507,39 +569,41 @@ export const KategoriPage: React.FC = () => {
       {/* MODAL: DETAIL KATEGORI                                   */}
       {/* ========================================================= */}
       {detailItem && (
-        <div className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl shadow-xl w-full max-w-md border border-slate-100 overflow-hidden animate-in fade-in zoom-in-95 duration-150">
-            <div className="p-5 border-b border-slate-100 flex items-center justify-between">
-              <div className="flex items-center space-x-2">
-                <Tag className="w-5 h-5 text-emerald-600" />
-                <h3 className="font-bold text-slate-800 text-lg">Detail Master Kategori</h3>
+        <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl shadow-xl w-full max-w-md max-h-[90vh] border border-slate-100 flex flex-col overflow-hidden">
+            <div className="p-5 border-b border-slate-100 flex items-center justify-between gap-3">
+              <div className="flex items-center space-x-2 min-w-0">
+                <Tag aria-hidden="true" className="w-5 h-5 text-emerald-600 shrink-0" />
+                <h3 className="font-bold text-slate-800 text-lg truncate">Detail Master Kategori</h3>
               </div>
               <button
+                type="button"
+                aria-label="Tutup modal"
                 onClick={() => setDetailItem(null)}
-                className="p-1 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100"
+                className="p-1 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 shrink-0"
               >
-                <X className="w-5 h-5" />
+                <X aria-hidden="true" className="w-5 h-5" />
               </button>
             </div>
 
-            <div className="p-6 space-y-3 text-xs">
-              <div className="flex justify-between items-center pb-2 border-b border-slate-100">
+            <div className="p-6 space-y-3 text-xs overflow-y-auto">
+              <div className="flex justify-between items-center pb-2 border-b border-slate-100 gap-2">
                 <span className="text-slate-400 font-medium">ID Kategori</span>
-                <span className="font-mono font-bold text-slate-700">#{detailItem.id}</span>
+                <span className="font-mono tabular-nums font-bold text-slate-700">#{detailItem.id}</span>
               </div>
-              <div className="flex justify-between items-center pb-2 border-b border-slate-100">
+              <div className="flex justify-between items-center pb-2 border-b border-slate-100 gap-2">
                 <span className="text-slate-400 font-medium">Kode Akun</span>
-                <span className="font-mono font-bold text-emerald-700">{detailItem.code || '-'}</span>
+                <span className="font-mono tabular-nums font-bold text-emerald-700">{detailItem.code || '-'}</span>
               </div>
-              <div className="flex justify-between items-center pb-2 border-b border-slate-100">
+              <div className="flex justify-between items-center pb-2 border-b border-slate-100 gap-2">
                 <span className="text-slate-400 font-medium">Nama Kategori</span>
-                <span className="font-bold text-slate-800 text-sm">{detailItem.name}</span>
+                <span className="font-bold text-slate-800 text-sm text-right">{detailItem.name}</span>
               </div>
-              <div className="flex justify-between items-center pb-2 border-b border-slate-100">
+              <div className="flex justify-between items-center pb-2 border-b border-slate-100 gap-2">
                 <span className="text-slate-400 font-medium">Detail Kategori Header</span>
-                <span className="font-semibold text-slate-700">{detailItem.detailKategori?.name || '-'}</span>
+                <span className="font-semibold text-slate-700 text-right">{detailItem.detailKategori?.name || '-'}</span>
               </div>
-              <div className="flex justify-between items-center pb-2 border-b border-slate-100">
+              <div className="flex justify-between items-center pb-2 border-b border-slate-100 gap-2">
                 <span className="text-slate-400 font-medium">Status</span>
                 <span
                   className={`px-2 py-0.5 rounded-full font-bold text-[10px] ${
@@ -559,8 +623,9 @@ export const KategoriPage: React.FC = () => {
 
             <div className="p-4 bg-slate-50 border-t border-slate-100 flex justify-end">
               <button
+                type="button"
                 onClick={() => setDetailItem(null)}
-                className="px-4 py-2 bg-slate-200 hover:bg-slate-300 text-slate-700 rounded-xl font-semibold text-xs transition-colors"
+                className="px-4 py-2 bg-slate-200 hover:bg-slate-300 text-slate-700 rounded-xl font-semibold text-xs transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-400"
               >
                 Tutup
               </button>
@@ -573,22 +638,31 @@ export const KategoriPage: React.FC = () => {
       {/* MODAL: EDIT KATEGORI                                     */}
       {/* ========================================================= */}
       {editItem && (
-        <div className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl shadow-xl w-full max-w-lg border border-slate-100 overflow-hidden animate-in fade-in zoom-in-95 duration-150">
-            <div className="p-5 border-b border-slate-100 flex items-center justify-between">
-              <div className="flex items-center space-x-2">
-                <Edit2 className="w-5 h-5 text-blue-600" />
-                <h3 className="font-bold text-slate-800 text-lg">Edit Master Kategori</h3>
+        <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl shadow-xl w-full max-w-lg max-h-[90vh] border border-slate-100 flex flex-col overflow-hidden">
+            <div className="p-5 border-b border-slate-100 flex items-center justify-between gap-3">
+              <div className="flex items-center space-x-2 min-w-0">
+                <Edit2 aria-hidden="true" className="w-5 h-5 text-blue-600 shrink-0" />
+                <h3 className="font-bold text-slate-800 text-lg truncate">Edit Master Kategori</h3>
               </div>
               <button
-                onClick={() => setEditItem(null)}
-                className="p-1 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100"
+                type="button"
+                aria-label="Tutup modal"
+                onClick={handleCloseEdit}
+                className="p-1 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 shrink-0"
               >
-                <X className="w-5 h-5" />
+                <X aria-hidden="true" className="w-5 h-5" />
               </button>
             </div>
 
-            <form onSubmit={handleSaveEdit} className="p-6 space-y-4 text-sm">
+            <form onSubmit={handleSaveEdit} className="p-6 space-y-4 text-sm overflow-y-auto">
+              {(editError || updateMutation.isError) && (
+                <QueryErrorAlert
+                  title="Gagal memperbarui kategori"
+                  error={editError || updateMutation.error}
+                />
+              )}
+
               <div>
                 <label className="block text-xs font-semibold text-slate-600 mb-1">
                   Detail Kategori Induk <span className="text-rose-500">*</span>
@@ -657,15 +731,15 @@ export const KategoriPage: React.FC = () => {
               <div className="pt-4 border-t border-slate-100 flex items-center justify-end space-x-3">
                 <button
                   type="button"
-                  onClick={() => setEditItem(null)}
-                  className="px-4 py-2 border border-slate-200 rounded-xl text-slate-600 hover:bg-slate-50 font-semibold"
+                  onClick={handleCloseEdit}
+                  className="px-4 py-2 border border-slate-200 rounded-xl text-slate-600 hover:bg-slate-50 font-semibold cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-400"
                 >
                   Batal
                 </button>
                 <button
                   type="submit"
                   disabled={updateMutation.isPending}
-                  className="px-5 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl font-semibold shadow-sm transition-colors disabled:opacity-50"
+                  className="px-5 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl font-semibold shadow-sm transition-colors disabled:opacity-50 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2"
                 >
                   {updateMutation.isPending ? 'Memperbarui...' : 'Simpan Perubahan'}
                 </button>
@@ -679,18 +753,18 @@ export const KategoriPage: React.FC = () => {
       {/* MODAL: HAPUS / NONAKTIFKAN KATEGORI (SOFT DELETE)         */}
       {/* ========================================================= */}
       {deleteItem && (
-        <div className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl shadow-xl w-full max-w-md border border-slate-100 overflow-hidden animate-in fade-in zoom-in-95 duration-150">
+        <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl shadow-xl w-full max-w-md border border-slate-100 overflow-hidden">
             <div className="p-6 text-center">
               <div className="w-12 h-12 rounded-full bg-rose-100 text-rose-600 flex items-center justify-center mx-auto mb-4">
-                <AlertTriangle className="w-6 h-6" />
+                <AlertTriangle aria-hidden="true" className="w-6 h-6" />
               </div>
               <h3 className="font-bold text-slate-800 text-lg mb-2">Nonaktifkan Kategori?</h3>
               <p className="text-xs text-slate-500 mb-4">
                 Apakah Anda yakin ingin menonaktifkan kategori{' '}
                 <span className="font-bold text-slate-700">{deleteItem.name}</span>?
               </p>
-              <div className="bg-amber-50 border border-amber-200 rounded-xl p-3 text-left mb-6">
+              <div className="bg-amber-50 border border-amber-200 rounded-xl p-3 text-left mb-4">
                 <p className="text-[11px] text-amber-800">
                   <span className="font-bold">Keamanan Data (Soft Delete):</span> Kategori ini akan dinonaktifkan
                   sehingga tidak muncul di opsi transaksi baru, namun semua riwayat pembukuan dan laporan laba rugi
@@ -698,17 +772,27 @@ export const KategoriPage: React.FC = () => {
                 </p>
               </div>
 
-              <div className="flex items-center justify-center space-x-3">
+              {deleteMutation.isError && (
+                <QueryErrorAlert
+                  title="Gagal menonaktifkan kategori"
+                  error={deleteMutation.error}
+                  className="mb-4 text-left"
+                />
+              )}
+
+              <div className="flex items-center justify-center space-x-3 mt-6">
                 <button
-                  onClick={() => setDeleteItem(null)}
-                  className="px-4 py-2 border border-slate-200 rounded-xl text-slate-600 hover:bg-slate-50 font-semibold text-xs"
+                  type="button"
+                  onClick={handleCloseDelete}
+                  className="px-4 py-2 border border-slate-200 rounded-xl text-slate-600 hover:bg-slate-50 font-semibold text-xs cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-400"
                 >
                   Batal
                 </button>
                 <button
+                  type="button"
                   onClick={() => deleteMutation.mutate(deleteItem.id)}
                   disabled={deleteMutation.isPending}
-                  className="px-5 py-2 bg-rose-600 hover:bg-rose-700 text-white rounded-xl font-semibold text-xs shadow-sm transition-colors disabled:opacity-50"
+                  className="px-5 py-2 bg-rose-600 hover:bg-rose-700 text-white rounded-xl font-semibold text-xs shadow-sm transition-colors disabled:opacity-50 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500 focus-visible:ring-offset-2"
                 >
                   {deleteMutation.isPending ? 'Memproses...' : 'Ya, Nonaktifkan'}
                 </button>

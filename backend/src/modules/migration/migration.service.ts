@@ -196,7 +196,7 @@ export class MigrationService {
         txTable = 'transaksis';
         dtTable = 'detail_transaksis';
         this.logger.log(`📦 Terhubung ke database legacy eksternal: ${legacyConfig.database}`);
-      } catch (err: any) {
+      } catch {
         await destConn.end();
         throw new BadRequestException(
           'Data transaksi sistem lama tidak ditemukan. Silakan gunakan fitur Upload File SQL untuk mengunggah file database sistem lama terlebih dahulu.',

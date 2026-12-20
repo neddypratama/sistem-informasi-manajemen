@@ -2,7 +2,8 @@ import React, { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { apiClient } from '../../lib/api-client';
 import { ExportButtonGroup } from '../../components/ExportButtonGroup';
-import { exportToExcel } from '../../lib/export-utils';
+import { exportToExcel, formatDateIndo } from '../../lib/export-utils';
+import { QueryErrorAlert } from '../../components/QueryErrorAlert';
 import {
   History,
   Search,
@@ -23,8 +24,15 @@ export const ActivityLogPage: React.FC = () => {
   const [endDate, setEndDate] = useState('');
   const [page, setPage] = useState(1);
   const [selectedLog, setSelectedLog] = useState<any | null>(null);
+  const [exportError, setExportError] = useState<unknown>(null);
 
-  const { data: responseData, isLoading } = useQuery({
+  const {
+    data: responseData,
+    isLoading,
+    isError,
+    error,
+    refetch,
+  } = useQuery({
     queryKey: ['activityLogs', page, module, search, startDate, endDate],
     queryFn: async () => {
       let url = `/logs?limit=25&page=${page}`;
@@ -44,17 +52,15 @@ export const ActivityLogPage: React.FC = () => {
     : [];
   const meta = responseData?.meta || { total: 0, page: 1, limit: 25, totalPages: 1 };
 
-  const formatTanggalWaktu = (dateStr: string) => {
+  const formatTanggalWaktu = (dateStr?: string | null) => {
     if (!dateStr) return '-';
     const d = new Date(dateStr);
-    return d.toLocaleString('id-ID', {
-      day: '2-digit',
-      month: 'short',
-      year: 'numeric',
+    if (Number.isNaN(d.getTime())) return String(dateStr);
+    return `${formatDateIndo(d)} ${d.toLocaleTimeString('id-ID', {
       hour: '2-digit',
       minute: '2-digit',
       second: '2-digit',
-    });
+    })}`;
   };
 
   const getModuleBadgeColor = (mod: string) => {
@@ -73,6 +79,7 @@ export const ActivityLogPage: React.FC = () => {
   };
 
   const handleExportExcel = async () => {
+    setExportError(null);
     let dataToExport = logs;
     try {
       if (meta?.total && meta.total > logs.length) {
@@ -85,12 +92,13 @@ export const ActivityLogPage: React.FC = () => {
         if (res?.data && Array.isArray(res.data)) dataToExport = res.data;
         else if (Array.isArray(res)) dataToExport = res;
       }
-    } catch {
-      // fallback
+    } catch (err) {
+      setExportError(err);
+      return;
     }
 
     if (!dataToExport || dataToExport.length === 0) {
-      alert('Tidak ada riwayat aktivitas untuk diekspor');
+      setExportError('Tidak ada riwayat aktivitas untuk diekspor.');
       return;
     }
 
@@ -124,9 +132,9 @@ export const ActivityLogPage: React.FC = () => {
     <div className="space-y-6">
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h2 className="text-2xl font-bold text-slate-800 tracking-tight flex items-center space-x-2">
-            <History className="w-7 h-7 text-blue-600" />
+        <div className="min-w-0">
+          <h2 className="text-2xl font-bold text-slate-800 tracking-tight flex items-center gap-2">
+            <History aria-hidden="true" className="w-7 h-7 text-blue-600 shrink-0" />
             <span>Riwayat Aktivitas Pengguna (Audit Trail)</span>
           </h2>
           <p className="text-sm text-slate-500 mt-1">
@@ -134,29 +142,33 @@ export const ActivityLogPage: React.FC = () => {
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-3">
-          <ExportButtonGroup onExportExcel={handleExportExcel} />
+        <div className="flex flex-wrap items-center gap-3 shrink-0">
+          <ExportButtonGroup onExportExcel={handleExportExcel} disabled={isLoading || logs.length === 0} />
 
           <div className="bg-white px-4 py-2 rounded-xl border border-slate-200 shadow-sm flex items-center gap-3">
             <div className="text-right">
               <span className="text-[11px] font-bold text-slate-400 uppercase">Total Aktivitas Tercatat</span>
-              <p className="text-base font-extrabold text-slate-800 font-mono">
-                {meta.total ? meta.total.toLocaleString('id-ID') : '...'} Tindakan
+              <p className="text-base font-extrabold text-slate-800 font-mono tabular-nums">
+                {isLoading ? '...' : isError ? '-' : meta.total.toLocaleString('id-ID')} Tindakan
               </p>
             </div>
-            <div className="w-9 h-9 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center">
-              <Activity className="w-5 h-5" />
+            <div className="w-9 h-9 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center shrink-0">
+              <Activity aria-hidden="true" className="w-5 h-5" />
             </div>
           </div>
         </div>
       </div>
 
+      {isError && <QueryErrorAlert error={error} onRetry={refetch} />}
+      {Boolean(exportError) && <QueryErrorAlert title="Gagal mengekspor log aktivitas" error={exportError} />}
+
       {/* Filter Bar */}
-      <div className="flex flex-col lg:flex-row items-center justify-between gap-3 bg-white p-3.5 rounded-2xl border border-slate-200 shadow-sm">
-        <div className="relative flex-1 w-full lg:max-w-md">
-          <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-3" />
+      <div className="flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-3 bg-white p-3.5 rounded-2xl border border-slate-200 shadow-sm">
+        <div className="relative flex-1 w-full lg:max-w-md min-w-0">
+          <Search aria-hidden="true" className="w-4 h-4 text-slate-400 absolute left-3.5 top-3" />
           <input
             type="text"
+            aria-label="Cari aktivitas berdasarkan nama user, jenis aksi, atau keterangan"
             placeholder="Cari nama user, jenis aksi, atau keterangan aktivitas..."
             value={search}
             onChange={(e) => {
@@ -170,14 +182,15 @@ export const ActivityLogPage: React.FC = () => {
         <div className="flex flex-wrap items-center gap-2 text-xs w-full lg:w-auto">
           {/* Module Filter */}
           <div className="flex items-center space-x-1.5">
-            <Filter className="w-4 h-4 text-slate-400" />
+            <Filter aria-hidden="true" className="w-4 h-4 text-slate-400 shrink-0" />
             <select
+              aria-label="Filter modul sistem"
               value={module}
               onChange={(e) => {
                 setModule(e.target.value);
                 setPage(1);
               }}
-              className="px-2.5 py-1.5 border border-slate-200 rounded-lg text-xs bg-slate-50 font-semibold text-slate-700 focus:outline-none"
+              className="px-2.5 py-1.5 border border-slate-200 rounded-lg text-xs bg-slate-50 font-semibold text-slate-700 focus:outline-none focus:ring-1 focus:ring-blue-500"
             >
               <option value="ALL">Semua Modul</option>
               <option value="TRANSAKSI">Modul Transaksi</option>
@@ -187,26 +200,28 @@ export const ActivityLogPage: React.FC = () => {
             </select>
           </div>
 
-          <div className="flex items-center space-x-2">
-            <Calendar className="w-4 h-4 text-slate-400 ml-1" />
+          <div className="flex flex-wrap items-center gap-2">
+            <Calendar aria-hidden="true" className="w-4 h-4 text-slate-400 shrink-0" />
             <input
               type="date"
+              aria-label="Tanggal mulai"
               value={startDate}
               onChange={(e) => {
                 setStartDate(e.target.value);
                 setPage(1);
               }}
-              className="px-2.5 py-1.5 border border-slate-200 rounded-lg text-xs bg-slate-50 font-medium"
+              className="px-2.5 py-1.5 border border-slate-200 rounded-lg text-xs bg-slate-50 font-medium tabular-nums focus:outline-none focus:ring-1 focus:ring-blue-500"
             />
             <span className="text-slate-400 font-bold">s/d</span>
             <input
               type="date"
+              aria-label="Tanggal selesai"
               value={endDate}
               onChange={(e) => {
                 setEndDate(e.target.value);
                 setPage(1);
               }}
-              className="px-2.5 py-1.5 border border-slate-200 rounded-lg text-xs bg-slate-50 font-medium"
+              className="px-2.5 py-1.5 border border-slate-200 rounded-lg text-xs bg-slate-50 font-medium tabular-nums focus:outline-none focus:ring-1 focus:ring-blue-500"
             />
           </div>
         </div>
@@ -242,22 +257,22 @@ export const ActivityLogPage: React.FC = () => {
               ) : (
                 logs.map((log: any, idx: number) => (
                   <tr key={log.id || idx} className="hover:bg-slate-50/80 transition-colors">
-                    <td className="p-4 text-center font-mono text-slate-400 text-xs">
+                    <td className="p-4 text-center font-mono tabular-nums text-slate-400 text-xs">
                       {(page - 1) * meta.limit + idx + 1}
                     </td>
-                    <td className="p-4">
-                      <span className="text-xs font-mono font-semibold text-slate-700 flex items-center gap-1.5">
-                        <Clock className="w-3.5 h-3.5 text-slate-400" />
-                        {formatTanggalWaktu(log.createdAt)}
+                    <td className="p-4 whitespace-nowrap">
+                      <span className="text-xs font-mono tabular-nums font-semibold text-slate-700 flex items-center gap-1.5">
+                        <Clock aria-hidden="true" className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                        <span>{formatTanggalWaktu(log.createdAt)}</span>
                       </span>
                     </td>
                     <td className="p-4">
-                      <div className="flex items-center space-x-2">
-                        <div className="w-7 h-7 rounded-lg bg-slate-100 flex items-center justify-center font-bold text-xs text-slate-700">
+                      <div className="flex items-center space-x-2 min-w-0">
+                        <div className="w-7 h-7 rounded-lg bg-slate-100 flex items-center justify-center font-bold text-xs text-slate-700 shrink-0">
                           {log.userName ? log.userName.charAt(0).toUpperCase() : 'U'}
                         </div>
-                        <div>
-                          <p className="font-bold text-slate-800 text-xs leading-tight">
+                        <div className="min-w-0">
+                          <p className="font-bold text-slate-800 text-xs leading-tight truncate">
                             {log.userName || 'Sistem Otomatis'}
                           </p>
                           <span className="text-[10px] text-slate-400">{log.userRole || 'Admin'}</span>
@@ -285,10 +300,11 @@ export const ActivityLogPage: React.FC = () => {
                     </td>
                     <td className="p-4 text-center">
                       <button
+                        type="button"
                         onClick={() => setSelectedLog(log)}
-                        className="px-2.5 py-1 text-xs text-slate-600 hover:text-blue-600 hover:bg-blue-50 rounded-lg border border-slate-200 transition-colors inline-flex items-center gap-1"
+                        className="px-2.5 py-1 text-xs text-slate-600 hover:text-blue-600 hover:bg-blue-50 rounded-lg border border-slate-200 transition-colors inline-flex items-center gap-1 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
                       >
-                        <Eye className="w-3.5 h-3.5" />
+                        <Eye aria-hidden="true" className="w-3.5 h-3.5" />
                         <span>Rincian</span>
                       </button>
                     </td>
@@ -301,7 +317,7 @@ export const ActivityLogPage: React.FC = () => {
 
         {/* Pagination */}
         <div className="p-4 border-t border-slate-100 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-slate-500">
-          <div>
+          <div className="tabular-nums">
             Halaman <span className="font-bold text-slate-800">{meta.page}</span> dari{' '}
             <span className="font-bold text-slate-800">{meta.totalPages}</span> (Total{' '}
             {meta.total.toLocaleString('id-ID')} riwayat)
@@ -309,23 +325,25 @@ export const ActivityLogPage: React.FC = () => {
 
           <div className="flex items-center space-x-2">
             <button
+              type="button"
               onClick={() => setPage(Math.max(1, page - 1))}
               disabled={page <= 1}
-              className="px-3 py-1.5 border border-slate-200 rounded-lg hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed flex items-center space-x-1"
+              className="px-3 py-1.5 border border-slate-200 rounded-lg hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed flex items-center space-x-1 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
             >
-              <ChevronLeft className="w-4 h-4" />
+              <ChevronLeft aria-hidden="true" className="w-4 h-4" />
               <span>Sebelumnya</span>
             </button>
-            <span className="px-3 py-1.5 bg-slate-100 rounded-lg font-bold text-slate-700">
+            <span className="px-3 py-1.5 bg-slate-100 rounded-lg font-bold text-slate-700 tabular-nums">
               {page}
             </span>
             <button
+              type="button"
               onClick={() => setPage(Math.min(meta.totalPages, page + 1))}
               disabled={page >= meta.totalPages}
-              className="px-3 py-1.5 border border-slate-200 rounded-lg hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed flex items-center space-x-1"
+              className="px-3 py-1.5 border border-slate-200 rounded-lg hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed flex items-center space-x-1 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
             >
               <span>Selanjutnya</span>
-              <ChevronRight className="w-4 h-4" />
+              <ChevronRight aria-hidden="true" className="w-4 h-4" />
             </button>
           </div>
         </div>
@@ -333,29 +351,31 @@ export const ActivityLogPage: React.FC = () => {
 
       {/* Modal Detail Log */}
       {selectedLog && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm animate-in fade-in duration-200">
-          <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-2xl border border-slate-200 space-y-4">
-            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-              <div className="flex items-center space-x-2.5">
-                <div className="w-9 h-9 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center">
-                  <Activity className="w-5 h-5" />
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50">
+          <div className="bg-white rounded-2xl max-w-lg w-full max-h-[90vh] p-6 shadow-2xl border border-slate-200 flex flex-col gap-4 overflow-hidden">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3 gap-3">
+              <div className="flex items-center space-x-2.5 min-w-0">
+                <div className="w-9 h-9 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center shrink-0">
+                  <Activity aria-hidden="true" className="w-5 h-5" />
                 </div>
-                <div>
-                  <h3 className="text-base font-bold text-slate-900">Rincian Log Aktivitas</h3>
-                  <p className="text-xs text-slate-400">ID #{selectedLog.id} • {selectedLog.module}</p>
+                <div className="min-w-0">
+                  <h3 className="text-base font-bold text-slate-900 truncate">Rincian Log Aktivitas</h3>
+                  <p className="text-xs text-slate-400 tabular-nums">ID #{selectedLog.id} • {selectedLog.module}</p>
                 </div>
               </div>
               <button
+                type="button"
+                aria-label="Tutup modal"
                 onClick={() => setSelectedLog(null)}
-                className="p-1 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100"
+                className="p-1 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 shrink-0"
               >
-                <X className="w-5 h-5" />
+                <X aria-hidden="true" className="w-5 h-5" />
               </button>
             </div>
 
-            <div className="space-y-3 text-xs">
+            <div className="space-y-3 text-xs overflow-y-auto">
               <div className="bg-slate-50 p-3 rounded-xl space-y-1.5">
-                <p className="text-slate-500">
+                <p className="text-slate-500 tabular-nums">
                   <strong className="text-slate-700">Waktu:</strong> {formatTanggalWaktu(selectedLog.createdAt)}
                 </p>
                 <p className="text-slate-500">
@@ -365,7 +385,7 @@ export const ActivityLogPage: React.FC = () => {
                   <strong className="text-slate-700">Aksi / Kode:</strong>{' '}
                   <span className="font-mono font-bold text-blue-700">{selectedLog.action}</span>
                 </p>
-                <p className="text-slate-500">
+                <p className="text-slate-500 break-words">
                   <strong className="text-slate-700">Keterangan:</strong> {selectedLog.description}
                 </p>
               </div>
@@ -380,10 +400,11 @@ export const ActivityLogPage: React.FC = () => {
               )}
             </div>
 
-            <div className="flex justify-end pt-2">
+            <div className="flex justify-end pt-2 border-t border-slate-100">
               <button
+                type="button"
                 onClick={() => setSelectedLog(null)}
-                className="px-4 py-2 bg-slate-900 text-white rounded-xl text-xs font-bold hover:bg-slate-800"
+                className="px-4 py-2 bg-slate-900 text-white rounded-xl text-xs font-bold hover:bg-slate-800 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-500"
               >
                 Tutup
               </button>

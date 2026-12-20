@@ -8,7 +8,8 @@ import { SearchableTransactionSelect } from '../../components/SearchableTransact
 import { CurrencyInput } from '../../components/CurrencyInput';
 import { ExportButtonGroup } from '../../components/ExportButtonGroup';
 import { Pagination } from '../../components/Pagination';
-import { exportToExcel, formatDateIndo } from '../../lib/export-utils';
+import { QueryErrorAlert } from '../../components/QueryErrorAlert';
+import { exportToExcel, formatDateIndo, formatRupiah } from '../../lib/export-utils';
 import { getTodayDateString, getCurrentMonthRange, getLastMonthRange } from '../../lib/date-utils';
 import { useAuthStore, hasPermission } from '../../stores/auth.store';
 import { canAccessTab } from '../../lib/tab-permissions';
@@ -26,6 +27,7 @@ import {
   Calendar,
   X,
   AlertTriangle,
+  AlertCircle,
   ShoppingCart,
   Info,
   Loader2,
@@ -43,12 +45,21 @@ interface CommodityConfig {
   commodityKey: string;
   title: string;
   subtitle: string;
-  icon: React.ComponentType<{ className?: string }>;
+  icon: React.ComponentType<{ className?: string; 'aria-hidden'?: boolean | 'true' | 'false' }>;
   accentColor: string;
   jenisIds: number[];
   allowedBarangJenisIds?: number[];
   isEgg?: boolean;
 }
+
+const ACCENT_ICON_TEXT: Record<string, string> = {
+  amber: 'text-amber-600',
+  indigo: 'text-indigo-600',
+  teal: 'text-teal-600',
+  blue: 'text-blue-600',
+  emerald: 'text-emerald-600',
+  rose: 'text-rose-600',
+};
 
 interface CartItem {
   id: string;
@@ -311,7 +322,7 @@ export const CommodityTransactionPage: React.FC<CommodityConfig> = ({
 
   // Form State for Add Transaction
   const [formType, setFormType] = useState<'PEMBELIAN' | 'PENJUALAN' | 'RETUR_PEMBELIAN' | 'RETUR_PENJUALAN'>('PENJUALAN');
-  const [formTanggal, setFormTanggal] = useState(new Date().toISOString().slice(0, 10));
+  const [formTanggal, setFormTanggal] = useState(() => getTodayDateString());
   const [formClientId, setFormClientId] = useState<string>('');
   const [formPaymentMethod, setFormPaymentMethod] = useState<'TUNAI' | 'TRANSFER' | 'KREDIT_BON'>('KREDIT_BON');
   const [formPaymentAccountId, setFormPaymentAccountId] = useState<number>(46);
@@ -354,12 +365,19 @@ export const CommodityTransactionPage: React.FC<CommodityConfig> = ({
   const [editFormHarga, setEditFormHarga] = useState<number>(0);
   const [editError, setEditError] = useState<string | null>(null);
 
-  // Indonesian alert banner state
+  // Alert states
   const [formError, setFormError] = useState<string | null>(null);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [exportError, setExportError] = useState<string | null>(null);
 
   // 1. Fetch Barangs specifically for this commodity
   const effectiveBarangJenisIds = allowedBarangJenisIds && allowedBarangJenisIds.length > 0 ? allowedBarangJenisIds : jenisIds;
-  const { data: allBarangs } = useQuery({
+  const {
+    data: allBarangs,
+    isError: isBarangsError,
+    error: barangsError,
+    refetch: refetchBarangs,
+  } = useQuery({
     queryKey: ['barangsForCommodity', effectiveBarangJenisIds],
     queryFn: async () => {
       const res: any = await apiClient.get('/master/barangs?limit=1000');
@@ -373,7 +391,12 @@ export const CommodityTransactionPage: React.FC<CommodityConfig> = ({
   });
 
   // 2. Fetch Clients for dropdown
-  const { data: clientsData } = useQuery({
+  const {
+    data: clientsData,
+    isError: isClientsError,
+    error: clientsError,
+    refetch: refetchClients,
+  } = useQuery({
     queryKey: ['clientsListAll'],
     queryFn: async () => {
       const res: any = await apiClient.get('/master/clients?limit=2000');
@@ -389,7 +412,13 @@ export const CommodityTransactionPage: React.FC<CommodityConfig> = ({
   const [page, setPage] = useState<number>(1);
   const [limit, setLimit] = useState<number>(25);
 
-  const { data: txData, isLoading: loadingTx } = useQuery({
+  const {
+    data: txData,
+    isLoading: loadingTx,
+    isError: isTxError,
+    error: txError,
+    refetch: refetchTx,
+  } = useQuery({
     queryKey: ['txCommodity', activeTab, jenisIds, search, filterClientId, filterStatus, startDate, endDate, page, limit],
     queryFn: async () => {
       if (activeTab === 'STOK') return null;
@@ -409,7 +438,13 @@ export const CommodityTransactionPage: React.FC<CommodityConfig> = ({
   });
 
   // 4. Fetch Inventory Summary
-  const { data: stockItems, isLoading: loadingStock } = useQuery({
+  const {
+    data: stockItems,
+    isLoading: loadingStock,
+    isError: isStockError,
+    error: stockError,
+    refetch: refetchStock,
+  } = useQuery({
     queryKey: ['stockCommodity', effectiveBarangJenisIds],
     queryFn: async () => {
       const res: any = await apiClient.get(`/inventory/summary`);
@@ -420,7 +455,12 @@ export const CommodityTransactionPage: React.FC<CommodityConfig> = ({
 
   // 5. Fetch Completed Transactions for Retur picker
   const originalTxType = formType === 'RETUR_PENJUALAN' ? 'PENJUALAN' : 'PEMBELIAN';
-  const { data: originalTransactions } = useQuery({
+  const {
+    data: originalTransactions,
+    isError: isOriginalTxError,
+    error: originalTxError,
+    refetch: refetchOriginalTx,
+  } = useQuery({
     queryKey: ['originalTxForRetur', originalTxType, jenisIds],
     queryFn: async () => {
       let url = `/transaksi?type=${originalTxType}&limit=500&status=SELESAI`;
@@ -469,7 +509,13 @@ export const CommodityTransactionPage: React.FC<CommodityConfig> = ({
   }, [editSelectedBarangId, stockItems]);
 
   // 6. Fetch Transactions for Monitoring Tab
-  const { data: monitoringTxData, isLoading: loadingMonitoring } = useQuery({
+  const {
+    data: monitoringTxData,
+    isLoading: loadingMonitoring,
+    isError: isMonitoringError,
+    error: monitoringError,
+    refetch: refetchMonitoring,
+  } = useQuery({
     queryKey: ['monitoringTx', commodityKey, jenisIds, monitoringType, monitoringStartDate, monitoringEndDate, filterClientId, search],
     queryFn: async () => {
       let url = `/transaksi?type=${monitoringType}&limit=2000&status=SELESAI`;
@@ -500,10 +546,12 @@ export const CommodityTransactionPage: React.FC<CommodityConfig> = ({
   useEffect(() => {
     setFilterClientId('');
     setPage(1);
+    setExportError(null);
   }, [activeTab, monitoringType]);
 
   useEffect(() => {
     setPage(1);
+    setExportError(null);
   }, [search, filterClientId, filterStatus, startDate, endDate]);
 
   // Prioritaskan mitra relevan di atas, tetapi sertakan SEMUA mitra agar tidak ada klien yang hilang / tidak dapat dipilih
@@ -661,7 +709,7 @@ export const CommodityTransactionPage: React.FC<CommodityConfig> = ({
   // Add Item to Multi-Item Cart
   const handleAddToCart = () => {
     if (!selectedBarangId) {
-      setFormError('Silakan pilih barang terlebih dahulu.');
+      setFormError('Pilih barang terlebih dahulu sebelum menambahkan ke daftar.');
       return;
     }
     if (formQty <= 0) {
@@ -781,8 +829,13 @@ export const CommodityTransactionPage: React.FC<CommodityConfig> = ({
       resetAddForm();
     },
     onError: (err: any) => {
-      const msg = err?.response?.data?.message || err?.message || 'Terjadi kesalahan saat menyimpan transaksi.';
-      setFormError(typeof msg === 'string' ? msg : JSON.stringify(msg));
+      const raw = err?.response?.data?.message ?? err?.message ?? (typeof err === 'string' ? err : '');
+      const detail = Array.isArray(raw)
+        ? raw.join(', ')
+        : typeof raw === 'string' && raw.trim()
+        ? raw
+        : 'Server gagal memproses transaksi.';
+      setFormError(`${detail} Data di form tetap tersimpan; periksa kembali input atau stok lalu coba simpan ulang.`);
     },
   });
 
@@ -807,8 +860,13 @@ export const CommodityTransactionPage: React.FC<CommodityConfig> = ({
       setEditError(null);
     },
     onError: (err: any) => {
-      const msg = err?.response?.data?.message || err?.message || 'Gagal menyimpan perubahan transaksi.';
-      setEditError(typeof msg === 'string' ? msg : JSON.stringify(msg));
+      const raw = err?.response?.data?.message ?? err?.message ?? (typeof err === 'string' ? err : '');
+      const detail = Array.isArray(raw)
+        ? raw.join(', ')
+        : typeof raw === 'string' && raw.trim()
+        ? raw
+        : 'Server gagal menyimpan perubahan transaksi.';
+      setEditError(`${detail} Perubahan pada form tetap tersimpan; periksa kembali input lalu coba simpan ulang.`);
     },
   });
 
@@ -830,10 +888,16 @@ export const CommodityTransactionPage: React.FC<CommodityConfig> = ({
       queryClient.invalidateQueries({ queryKey: ['transaksiCurahBelanja'] });
       queryClient.invalidateQueries({ queryKey: ['labaRugiCurah'] });
       setDeleteModalTx(null);
+      setDeleteError(null);
     },
     onError: (err: any) => {
-      const msg = err?.response?.data?.message || err?.message || 'Gagal menghapus transaksi.';
-      alert(typeof msg === 'string' ? msg : JSON.stringify(msg));
+      const raw = err?.response?.data?.message ?? err?.message ?? (typeof err === 'string' ? err : '');
+      const detail = Array.isArray(raw)
+        ? raw.join(', ')
+        : typeof raw === 'string' && raw.trim()
+        ? raw
+        : 'Server gagal membatalkan transaksi.';
+      setDeleteError(detail);
     },
   });
 
@@ -847,6 +911,7 @@ export const CommodityTransactionPage: React.FC<CommodityConfig> = ({
     setSelectedOriginalTxId('');
     setReturItems([]);
     setFormError(null);
+    createTxMutation.reset();
   };
 
   const handleOpenAddModal = (presetType?: 'PEMBELIAN' | 'PENJUALAN' | 'RETUR_PEMBELIAN' | 'RETUR_PENJUALAN') => {
@@ -957,6 +1022,7 @@ export const CommodityTransactionPage: React.FC<CommodityConfig> = ({
     setEditClientId(tx.clientId ? String(tx.clientId) : '');
     setEditDiskon(Number(tx.diskon || 0));
     setEditError(null);
+    updateTxMutation.reset();
     setEditSelectedBarangId('');
     setEditFormQty(1);
     setEditFormHarga(0);
@@ -1028,7 +1094,14 @@ export const CommodityTransactionPage: React.FC<CommodityConfig> = ({
   };
 
   const handleEditAddCartItem = () => {
-    if (!editSelectedBarangId || editFormQty <= 0) return;
+    if (!editSelectedBarangId) {
+      setEditError('Pilih produk terlebih dahulu sebelum menambahkan ke daftar.');
+      return;
+    }
+    if (editFormQty <= 0) {
+      setEditError('Kuantitas produk harus lebih dari 0.');
+      return;
+    }
     const bId = Number(editSelectedBarangId);
     const bObj = allBarangs?.find((b: any) => Number(b.id) === bId);
     const newItem = {
@@ -1044,6 +1117,7 @@ export const CommodityTransactionPage: React.FC<CommodityConfig> = ({
     setEditSelectedBarangId('');
     setEditFormQty(1);
     setEditFormHarga(0);
+    setEditError(null);
   };
 
   const handleSubmitEdit = (e: React.FormEvent) => {
@@ -1071,37 +1145,18 @@ export const CommodityTransactionPage: React.FC<CommodityConfig> = ({
     });
   };
 
-  const formatRupiah = (val: number) => {
-    const hasFraction = val % 1 !== 0;
-    return new Intl.NumberFormat('id-ID', {
-      style: 'currency',
-      currency: 'IDR',
-      minimumFractionDigits: hasFraction ? 2 : 0,
-      maximumFractionDigits: 2,
-    }).format(val || 0);
-  };
-
   const formatNumber = (val: number) => {
     return new Intl.NumberFormat('id-ID', {
       maximumFractionDigits: 2,
     }).format(val || 0);
   };
 
-  const formatTanggal = (dateStr: string) => {
-    if (!dateStr) return '-';
-    return new Date(dateStr).toLocaleDateString('id-ID', {
-      day: 'numeric',
-      month: 'short',
-      year: 'numeric',
-    });
-  };
-
   const monitoringPeriodeLabel = useMemo(() => {
     if (!monitoringStartDate && !monitoringEndDate) return 'Semua Periode';
-    if (monitoringStartDate && !monitoringEndDate) return `Mulai ${formatTanggal(monitoringStartDate)}`;
-    if (!monitoringStartDate && monitoringEndDate) return `Sampai ${formatTanggal(monitoringEndDate)}`;
-    if (monitoringStartDate === monitoringEndDate) return formatTanggal(monitoringStartDate);
-    return `${formatTanggal(monitoringStartDate)} s/d ${formatTanggal(monitoringEndDate)}`;
+    if (monitoringStartDate && !monitoringEndDate) return `Mulai ${formatDateIndo(monitoringStartDate)}`;
+    if (!monitoringStartDate && monitoringEndDate) return `Sampai ${formatDateIndo(monitoringEndDate)}`;
+    if (monitoringStartDate === monitoringEndDate) return formatDateIndo(monitoringStartDate);
+    return `${formatDateIndo(monitoringStartDate)} s/d ${formatDateIndo(monitoringEndDate)}`;
   }, [monitoringStartDate, monitoringEndDate]);
 
   const monitoringTabTitle = useMemo(() => {
@@ -1289,9 +1344,10 @@ export const CommodityTransactionPage: React.FC<CommodityConfig> = ({
   const totalCart = cartItems.reduce((acc, curr) => acc + curr.subtotal, 0) - formDiskon;
 
   const handleExportExcel = () => {
+    setExportError(null);
     if (activeTab === 'STOK') {
       if (!monitoringRows || monitoringRows.length === 0) {
-        alert('Tidak ada data monitoring stok untuk diekspor');
+        setExportError('Tidak ada data monitoring stok pada periode ini untuk diekspor.');
         return;
       }
       exportToExcel({
@@ -1310,7 +1366,7 @@ export const CommodityTransactionPage: React.FC<CommodityConfig> = ({
       });
     } else {
       if (!txList || txList.length === 0) {
-        alert('Tidak ada data transaksi untuk diekspor');
+        setExportError('Tidak ada data transaksi pada filter ini untuk diekspor.');
         return;
       }
       const rows = txList.map((tx: any) => {
@@ -1352,69 +1408,82 @@ export const CommodityTransactionPage: React.FC<CommodityConfig> = ({
     <div className="space-y-6">
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h2 className="text-2xl font-bold text-slate-800 tracking-tight flex items-center space-x-2">
-            <HeaderIcon className={`w-7 h-7 text-${accentColor}-600`} />
+        <div className="min-w-0">
+          <h2 className="text-2xl font-bold text-slate-800 tracking-tight flex items-center gap-2">
+            <HeaderIcon aria-hidden="true" className={`w-7 h-7 shrink-0 ${ACCENT_ICON_TEXT[accentColor] || 'text-emerald-600'}`} />
             <span>{title}</span>
           </h2>
           <p className="text-sm text-slate-500 mt-1">{subtitle}</p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          {canExport && <ExportButtonGroup onExportExcel={handleExportExcel} />}
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          {canExport && (
+            <ExportButtonGroup
+              onExportExcel={handleExportExcel}
+              disabled={
+                activeTab === 'STOK'
+                  ? loadingMonitoring || isMonitoringError || monitoringRows.length === 0
+                  : loadingTx || isTxError || txList.length === 0
+              }
+            />
+          )}
           {canReturPenjualan && activeTab === 'RETUR_PENJUALAN' ? (
             <button
+              type="button"
               onClick={() => handleOpenAddModal('RETUR_PENJUALAN')}
-              className="flex items-center gap-1.5 px-3.5 py-2 bg-rose-600 hover:bg-rose-700 text-white font-bold text-xs rounded-xl shadow-md transition-all active:scale-95"
+              className="flex items-center gap-1.5 px-3.5 py-2 bg-rose-600 hover:bg-rose-700 text-white font-bold text-xs rounded-xl shadow-sm transition-colors cursor-pointer"
             >
-              <RotateCcw className="w-4 h-4" />
-              <span>+ Catat Retur Penjualan</span>
+              <RotateCcw aria-hidden="true" className="w-4 h-4 shrink-0" />
+              <span>Catat Retur Penjualan</span>
             </button>
           ) : canReturPembelian && activeTab === 'RETUR_PEMBELIAN' ? (
             <button
+              type="button"
               onClick={() => handleOpenAddModal('RETUR_PEMBELIAN')}
-              className="flex items-center gap-1.5 px-3.5 py-2 bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs rounded-xl shadow-md transition-all active:scale-95"
+              className="flex items-center gap-1.5 px-3.5 py-2 bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs rounded-xl shadow-sm transition-colors cursor-pointer"
             >
-              <RotateCcw className="w-4 h-4" />
-              <span>+ Catat Retur Pembelian</span>
+              <RotateCcw aria-hidden="true" className="w-4 h-4 shrink-0" />
+              <span>Catat Retur Pembelian</span>
             </button>
           ) : (
             <>
               {canCreatePembelian && (
                 <button
+                  type="button"
                   onClick={() => handleOpenAddModal('PEMBELIAN')}
-                  className="flex items-center gap-1.5 px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs rounded-xl shadow-md transition-all active:scale-95"
+                  className="flex items-center gap-1.5 px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs rounded-xl shadow-sm transition-colors cursor-pointer"
                 >
-                  <ArrowDownLeft className="w-4 h-4" />
+                  <ArrowDownLeft aria-hidden="true" className="w-4 h-4 shrink-0" />
                   <span>Catat Pembelian</span>
                 </button>
               )}
               {canCreatePenjualan && (
                 <button
+                  type="button"
                   onClick={() => handleOpenAddModal('PENJUALAN')}
-                  className="flex items-center gap-1.5 px-3.5 py-2 bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs rounded-xl shadow-md transition-all active:scale-95"
+                  className="flex items-center gap-1.5 px-3.5 py-2 bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs rounded-xl shadow-sm transition-colors cursor-pointer"
                 >
-                  <ArrowUpRight className="w-4 h-4" />
+                  <ArrowUpRight aria-hidden="true" className="w-4 h-4 shrink-0" />
                   <span>Catat Penjualan</span>
                 </button>
               )}
               {commodityKey === 'pakan' && hasPermission(user, ['pakan_penjualan:create', 'curah_konversi:create', 'konversi_global:create', 'stok:opname']) && (
                 <Link
                   to="/konversi-barang"
-                  className="flex items-center gap-1.5 px-3.5 py-2 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 font-bold text-xs rounded-xl border border-indigo-200 transition-all active:scale-95"
+                  className="flex items-center gap-1.5 px-3.5 py-2 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 font-bold text-xs rounded-xl border border-indigo-200 transition-colors"
                 >
-                  <ArrowRightLeft className="w-4 h-4 text-indigo-600" />
-                  <span>⚡ Konversi Pakan</span>
+                  <ArrowRightLeft aria-hidden="true" className="w-4 h-4 text-indigo-600 shrink-0" />
+                  <span>Konversi Pakan</span>
                 </Link>
               )}
               {(commodityKey === 'telur' || isEgg) && hasPermission(user, ['curah_konversi:create', 'konversi_global:create', 'stok_opname:create', 'stok:opname']) && (
                 <Link
                   to="/konversi-barang"
-                  className="flex items-center gap-1.5 px-3.5 py-2 bg-amber-50 hover:bg-amber-100 text-amber-800 font-bold text-xs rounded-xl border border-amber-200 transition-all active:scale-95"
+                  className="flex items-center gap-1.5 px-3.5 py-2 bg-amber-50 hover:bg-amber-100 text-amber-800 font-bold text-xs rounded-xl border border-amber-200 transition-colors"
                   title="Konversi / Sortir Grade Telur (Merah ⇄ Putih)"
                 >
-                  <ArrowRightLeft className="w-4 h-4 text-amber-600" />
-                  <span>⚡ Konversi & Sortir Telur</span>
+                  <ArrowRightLeft aria-hidden="true" className="w-4 h-4 text-amber-600 shrink-0" />
+                  <span>Konversi &amp; Sortir Telur</span>
                 </Link>
               )}
             </>
@@ -1422,107 +1491,134 @@ export const CommodityTransactionPage: React.FC<CommodityConfig> = ({
         </div>
       </div>
 
+      {exportError && (
+        <div
+          role="alert"
+          className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-rose-900 flex items-center justify-between gap-3"
+        >
+          <div className="flex items-center gap-2.5 min-w-0">
+            <AlertCircle aria-hidden="true" className="w-4 h-4 text-rose-600 shrink-0" />
+            <p className="text-xs font-medium text-rose-800 break-words">{exportError}</p>
+          </div>
+          <button
+            type="button"
+            onClick={() => setExportError(null)}
+            aria-label="Tutup pesan error ekspor"
+            className="p-1 rounded-lg text-rose-500 hover:text-rose-800 hover:bg-rose-100 cursor-pointer shrink-0"
+          >
+            <X aria-hidden="true" className="w-4 h-4" />
+          </button>
+        </div>
+      )}
+
       {/* Tabs Menu */}
-      <div className="flex items-center space-x-1 border-b border-slate-200 overflow-x-auto text-xs font-semibold text-slate-500">
+      <div className="flex items-center gap-1 border-b border-slate-200 overflow-x-auto text-xs font-semibold text-slate-500">
         {canTabPenjualan && (
           <button
+            type="button"
             onClick={() => setActiveTab('PENJUALAN')}
-            className={`px-4 py-3 border-b-2 flex items-center space-x-2 whitespace-nowrap transition-all ${
+            className={`px-4 py-3 border-b-2 flex items-center gap-2 whitespace-nowrap transition-colors cursor-pointer ${
               activeTab === 'PENJUALAN'
                 ? 'border-blue-600 text-blue-600 font-bold'
                 : 'border-transparent hover:text-slate-700 hover:border-slate-300'
             }`}
           >
-            <ArrowUpRight className="w-4 h-4" />
+            <ArrowUpRight aria-hidden="true" className="w-4 h-4 shrink-0" />
             <span>Penjualan</span>
           </button>
         )}
 
         {canTabPembelian && (
           <button
+            type="button"
             onClick={() => setActiveTab('PEMBELIAN')}
-            className={`px-4 py-3 border-b-2 flex items-center space-x-2 whitespace-nowrap transition-all ${
+            className={`px-4 py-3 border-b-2 flex items-center gap-2 whitespace-nowrap transition-colors cursor-pointer ${
               activeTab === 'PEMBELIAN'
                 ? 'border-emerald-600 text-emerald-600 font-bold'
                 : 'border-transparent hover:text-slate-700 hover:border-slate-300'
             }`}
           >
-            <ArrowDownLeft className="w-4 h-4" />
+            <ArrowDownLeft aria-hidden="true" className="w-4 h-4 shrink-0" />
             <span>Pembelian</span>
           </button>
         )}
 
         {canTabReturPenjualan && (
           <button
+            type="button"
             onClick={() => setActiveTab('RETUR_PENJUALAN')}
-            className={`px-4 py-3 border-b-2 flex items-center space-x-2 whitespace-nowrap transition-all ${
+            className={`px-4 py-3 border-b-2 flex items-center gap-2 whitespace-nowrap transition-colors cursor-pointer ${
               activeTab === 'RETUR_PENJUALAN'
                 ? 'border-rose-600 text-rose-600 font-bold'
                 : 'border-transparent hover:text-slate-700 hover:border-slate-300'
             }`}
           >
-            <RotateCcw className="w-4 h-4" />
+            <RotateCcw aria-hidden="true" className="w-4 h-4 shrink-0" />
             <span>Retur Penjualan</span>
           </button>
         )}
 
         {canTabReturPembelian && (
           <button
+            type="button"
             onClick={() => setActiveTab('RETUR_PEMBELIAN')}
-            className={`px-4 py-3 border-b-2 flex items-center space-x-2 whitespace-nowrap transition-all ${
+            className={`px-4 py-3 border-b-2 flex items-center gap-2 whitespace-nowrap transition-colors cursor-pointer ${
               activeTab === 'RETUR_PEMBELIAN'
                 ? 'border-amber-600 text-amber-600 font-bold'
                 : 'border-transparent hover:text-slate-700 hover:border-slate-300'
             }`}
           >
-            <RotateCcw className="w-4 h-4" />
+            <RotateCcw aria-hidden="true" className="w-4 h-4 shrink-0" />
             <span>Retur Pembelian</span>
           </button>
         )}
 
         {canTabStok && (
           <button
+            type="button"
             onClick={() => setActiveTab('STOK')}
-            className={`px-4 py-3 border-b-2 flex items-center space-x-2 whitespace-nowrap transition-all ${
+            className={`px-4 py-3 border-b-2 flex items-center gap-2 whitespace-nowrap transition-colors cursor-pointer ${
               activeTab === 'STOK'
                 ? 'border-indigo-600 text-indigo-600 font-bold'
                 : 'border-transparent hover:text-slate-700 hover:border-slate-300'
             }`}
           >
-            <Boxes className="w-4 h-4" />
+            <Boxes aria-hidden="true" className="w-4 h-4 shrink-0" />
             <span>{monitoringTabTitle}</span>
           </button>
         )}
       </div>
 
       {/* Filter Bar Responsive Mobile & Desktop */}
-      <div className="bg-white p-3.5 sm:p-4 rounded-2xl border border-slate-200 shadow-sm space-y-3">
+      <div className="bg-white p-3.5 sm:p-4 rounded-2xl border border-slate-200 shadow-sm space-y-3 min-w-0">
         {/* Baris 1: Pencarian, Filter Mitra, Filter Status */}
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
           {/* Search Box: Invoice & Barang */}
-          <div className="relative w-full">
-            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-3.5" />
+          <div className="relative w-full min-w-0">
+            <Search aria-hidden="true" className="w-4 h-4 text-slate-400 absolute left-3 top-3.5" />
             <input
               type="text"
+              aria-label="Cari nomor faktur atau nama barang"
               placeholder="Cari no. faktur, nama barang..."
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              className="w-full pl-9 pr-8 py-2 min-h-[42px] border border-slate-200 rounded-xl text-xs bg-slate-50 focus:outline-none focus:ring-1 focus:ring-blue-500 font-medium"
+              className="w-full pl-9 pr-8 py-2 min-h-[42px] border border-slate-200 rounded-xl text-xs bg-slate-50 focus:outline-none focus:ring-2 focus:ring-blue-500 font-medium"
             />
             {search && (
               <button
                 type="button"
                 onClick={() => setSearch('')}
-                className="absolute right-2.5 top-3 p-1 hover:bg-slate-200 rounded-full text-slate-400 hover:text-slate-600 transition-colors"
+                className="absolute right-2.5 top-3 p-1 hover:bg-slate-200 rounded-full text-slate-400 hover:text-slate-600 transition-colors cursor-pointer"
                 title="Hapus kata kunci pencarian"
+                aria-label="Hapus kata kunci pencarian"
               >
-                <X className="w-3.5 h-3.5" />
+                <X aria-hidden="true" className="w-3.5 h-3.5" />
               </button>
             )}
           </div>
 
           {/* Filter Mitra / Klien (Searchable Select) */}
-          <div className="w-full">
+          <div className="w-full min-w-0">
             <SearchableClientSelect
               clients={filterClientsList}
               value={filterClientId}
@@ -1535,25 +1631,26 @@ export const CommodityTransactionPage: React.FC<CommodityConfig> = ({
 
           {/* Filter Status (Aktif vs Dihapus) */}
           {activeTab !== 'STOK' && (
-            <div className="w-full">
+            <div className="w-full min-w-0">
               <select
+                aria-label="Filter status transaksi"
                 value={filterStatus}
                 onChange={(e) => {
                   setFilterStatus(e.target.value);
                   setPage(1);
                 }}
-                className="w-full px-3 py-2 border border-slate-200 rounded-xl text-xs bg-slate-50 font-semibold text-slate-700 focus:outline-none focus:ring-1 focus:ring-blue-500 min-h-[42px]"
+                className="w-full px-3 py-2 border border-slate-200 rounded-xl text-xs bg-slate-50 font-semibold text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-500 min-h-[42px]"
               >
                 <option value="SELESAI">Aktif (Tidak Dihapus)</option>
                 <option value="BATAL">Hanya yang Dihapus / Batal</option>
-                <option value="ALL">Semua Status (Aktif & Dihapus)</option>
+                <option value="ALL">Semua Status (Aktif &amp; Dihapus)</option>
               </select>
             </div>
           )}
 
           {/* Reset button if search, client, or status filter is active */}
           {(search || filterClientId || (filterStatus && filterStatus !== 'SELESAI')) && (
-            <div className="flex items-center">
+            <div className="flex items-center min-w-0">
               <button
                 type="button"
                 onClick={() => {
@@ -1562,10 +1659,10 @@ export const CommodityTransactionPage: React.FC<CommodityConfig> = ({
                   setFilterStatus('SELESAI');
                   setPage(1);
                 }}
-                className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs text-rose-600 hover:text-rose-700 bg-rose-50 hover:bg-rose-100 font-bold rounded-xl transition-colors border border-rose-200/60 min-h-[42px]"
+                className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs text-rose-600 hover:text-rose-700 bg-rose-50 hover:bg-rose-100 font-bold rounded-xl transition-colors border border-rose-200/60 min-h-[42px] cursor-pointer"
                 title="Reset pencarian dan filter"
               >
-                <X className="w-3.5 h-3.5" />
+                <X aria-hidden="true" className="w-3.5 h-3.5 shrink-0" />
                 <span>Reset Filter</span>
               </button>
             </div>
@@ -1574,8 +1671,8 @@ export const CommodityTransactionPage: React.FC<CommodityConfig> = ({
 
         {/* Baris 2: Filter Tanggal & Presets (Mobile Friendly) */}
         {activeTab !== 'STOK' ? (
-          <div className="pt-2 border-t border-slate-100 flex flex-col md:flex-row items-stretch md:items-center justify-between gap-2.5">
-            {/* Quick Date Presets: Horizontal Scroll di HP agar rapi tidak bertumpuk */}
+          <div className="pt-2 border-t border-slate-100 flex flex-col md:flex-row items-stretch md:items-center justify-between gap-2.5 min-w-0">
+            {/* Quick Date Presets */}
             <div className="flex items-center gap-1 overflow-x-auto pb-1 md:pb-0 scrollbar-none text-[11px] font-semibold bg-slate-100 p-1 rounded-xl shrink-0">
               <button
                 type="button"
@@ -1584,7 +1681,7 @@ export const CommodityTransactionPage: React.FC<CommodityConfig> = ({
                   setStartDate(today);
                   setEndDate(today);
                 }}
-                className={`px-3 py-1.5 rounded-lg whitespace-nowrap transition-all ${
+                className={`px-3 py-1.5 rounded-lg whitespace-nowrap transition-colors cursor-pointer ${
                   startDate === getTodayDateString() && endDate === getTodayDateString()
                     ? 'bg-white text-emerald-700 shadow-xs font-bold'
                     : 'text-slate-600 hover:text-slate-900'
@@ -1599,7 +1696,7 @@ export const CommodityTransactionPage: React.FC<CommodityConfig> = ({
                   setStartDate(m.startDate);
                   setEndDate(m.endDate);
                 }}
-                className={`px-3 py-1.5 rounded-lg whitespace-nowrap transition-all ${
+                className={`px-3 py-1.5 rounded-lg whitespace-nowrap transition-colors cursor-pointer ${
                   startDate === getCurrentMonthRange().startDate && endDate === getCurrentMonthRange().endDate
                     ? 'bg-white text-emerald-700 shadow-xs font-bold'
                     : 'text-slate-600 hover:text-slate-900'
@@ -1614,7 +1711,7 @@ export const CommodityTransactionPage: React.FC<CommodityConfig> = ({
                   setStartDate(m.startDate);
                   setEndDate(m.endDate);
                 }}
-                className={`px-3 py-1.5 rounded-lg whitespace-nowrap transition-all ${
+                className={`px-3 py-1.5 rounded-lg whitespace-nowrap transition-colors cursor-pointer ${
                   startDate === getLastMonthRange().startDate && endDate === getLastMonthRange().endDate
                     ? 'bg-white text-emerald-700 shadow-xs font-bold'
                     : 'text-slate-600 hover:text-slate-900'
@@ -1628,7 +1725,7 @@ export const CommodityTransactionPage: React.FC<CommodityConfig> = ({
                   setStartDate('');
                   setEndDate('');
                 }}
-                className={`px-3 py-1.5 rounded-lg whitespace-nowrap transition-all ${
+                className={`px-3 py-1.5 rounded-lg whitespace-nowrap transition-colors cursor-pointer ${
                   !startDate && !endDate
                     ? 'bg-white text-emerald-700 shadow-xs font-bold'
                     : 'text-slate-600 hover:text-slate-900'
@@ -1639,23 +1736,25 @@ export const CommodityTransactionPage: React.FC<CommodityConfig> = ({
             </div>
 
             {/* Custom Date Range: 2 kolom rapi di HP */}
-            <div className="grid grid-cols-2 sm:flex items-center gap-2">
-              <div className="relative">
+            <div className="grid grid-cols-2 sm:flex items-center gap-2 min-w-0">
+              <div className="relative min-w-0">
                 <input
                   type="date"
+                  aria-label="Dari tanggal"
                   value={startDate}
                   onChange={(e) => setStartDate(e.target.value)}
-                  className="w-full sm:w-36 px-2.5 py-1.5 border border-slate-200 rounded-xl text-xs bg-slate-50 font-semibold text-slate-700 focus:outline-none focus:ring-1 focus:ring-emerald-500"
+                  className="w-full sm:w-36 px-2.5 py-1.5 border border-slate-200 rounded-xl text-xs bg-slate-50 font-semibold text-slate-700 focus:outline-none focus:ring-2 focus:ring-emerald-500"
                   title="Dari Tanggal"
                 />
               </div>
               <span className="hidden sm:inline text-slate-400 text-xs font-medium">s/d</span>
-              <div className="relative">
+              <div className="relative min-w-0">
                 <input
                   type="date"
+                  aria-label="Sampai tanggal"
                   value={endDate}
                   onChange={(e) => setEndDate(e.target.value)}
-                  className="w-full sm:w-36 px-2.5 py-1.5 border border-slate-200 rounded-xl text-xs bg-slate-50 font-semibold text-slate-700 focus:outline-none focus:ring-1 focus:ring-emerald-500"
+                  className="w-full sm:w-36 px-2.5 py-1.5 border border-slate-200 rounded-xl text-xs bg-slate-50 font-semibold text-slate-700 focus:outline-none focus:ring-2 focus:ring-emerald-500"
                   title="Sampai Tanggal"
                 />
               </div>
@@ -1663,52 +1762,54 @@ export const CommodityTransactionPage: React.FC<CommodityConfig> = ({
           </div>
         ) : (
           /* Filter Bar Khusus Monitoring Tab (Pembelian / Penjualan & Per Tanggal Default Hari Ini) */
-          <div className="flex flex-wrap items-center gap-2 text-xs shrink-0 self-start xl:self-auto">
+          <div className="pt-2 border-t border-slate-100 flex flex-wrap items-center gap-2 text-xs min-w-0">
             {/* Filter Pembelian dan Penjualan */}
             <div className="flex items-center bg-slate-100 p-1 rounded-xl border border-slate-200">
               <button
                 type="button"
                 onClick={() => setMonitoringType('PEMBELIAN')}
-                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-bold transition-all ${
+                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-bold transition-colors cursor-pointer ${
                   monitoringType === 'PEMBELIAN'
                     ? 'bg-emerald-600 text-white shadow-sm'
                     : 'text-slate-600 hover:text-slate-800'
                 }`}
               >
-                <ArrowDownLeft className="w-3.5 h-3.5" />
+                <ArrowDownLeft aria-hidden="true" className="w-3.5 h-3.5 shrink-0" />
                 <span>Pembelian</span>
               </button>
               <button
                 type="button"
                 onClick={() => setMonitoringType('PENJUALAN')}
-                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-bold transition-all ${
+                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-bold transition-colors cursor-pointer ${
                   monitoringType === 'PENJUALAN'
                     ? 'bg-blue-600 text-white shadow-sm'
                     : 'text-slate-600 hover:text-slate-800'
                 }`}
               >
-                <ArrowUpRight className="w-3.5 h-3.5" />
+                <ArrowUpRight aria-hidden="true" className="w-3.5 h-3.5 shrink-0" />
                 <span>Penjualan</span>
               </button>
             </div>
 
             {/* Filter Rentang Tanggal Monitoring */}
-            <div className="flex flex-wrap items-center gap-1.5">
-              <div className="flex items-center gap-1 bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-1.5">
-                <Calendar className="w-4 h-4 text-slate-400 shrink-0" />
+            <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+              <div className="flex flex-wrap items-center gap-1 bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-1.5 min-w-0">
+                <Calendar aria-hidden="true" className="w-4 h-4 text-slate-400 shrink-0" />
                 <input
                   type="date"
+                  aria-label="Dari tanggal monitoring"
                   value={monitoringStartDate}
                   onChange={(e) => setMonitoringStartDate(e.target.value)}
-                  className="bg-transparent text-xs font-semibold text-slate-700 focus:outline-none"
+                  className="bg-transparent text-xs font-semibold text-slate-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 rounded"
                   title="Dari Tanggal"
                 />
                 <span className="text-xs text-slate-400 font-bold px-1">s/d</span>
                 <input
                   type="date"
+                  aria-label="Sampai tanggal monitoring"
                   value={monitoringEndDate}
                   onChange={(e) => setMonitoringEndDate(e.target.value)}
-                  className="bg-transparent text-xs font-semibold text-slate-700 focus:outline-none"
+                  className="bg-transparent text-xs font-semibold text-slate-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 rounded"
                   title="Sampai Tanggal"
                 />
               </div>
@@ -1721,7 +1822,7 @@ export const CommodityTransactionPage: React.FC<CommodityConfig> = ({
                   setMonitoringStartDate(today);
                   setMonitoringEndDate(today);
                 }}
-                className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold border transition-all ${
+                className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold border transition-colors cursor-pointer ${
                   monitoringStartDate === getTodayString() && monitoringEndDate === getTodayString()
                     ? 'bg-indigo-50 border-indigo-200 text-indigo-700 font-bold shadow-xs'
                     : 'border-slate-200 hover:bg-slate-100 text-slate-600'
@@ -1737,7 +1838,7 @@ export const CommodityTransactionPage: React.FC<CommodityConfig> = ({
                   setMonitoringStartDate(yest);
                   setMonitoringEndDate(yest);
                 }}
-                className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold border transition-all ${
+                className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold border transition-colors cursor-pointer ${
                   monitoringStartDate === getYesterdayString() && monitoringEndDate === getYesterdayString()
                     ? 'bg-indigo-50 border-indigo-200 text-indigo-700 font-bold shadow-xs'
                     : 'border-slate-200 hover:bg-slate-100 text-slate-600'
@@ -1752,7 +1853,7 @@ export const CommodityTransactionPage: React.FC<CommodityConfig> = ({
                   setMonitoringStartDate(getSevenDaysAgoString());
                   setMonitoringEndDate(getTodayString());
                 }}
-                className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold border transition-all ${
+                className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold border transition-colors cursor-pointer ${
                   monitoringStartDate === getSevenDaysAgoString() && monitoringEndDate === getTodayString()
                     ? 'bg-indigo-50 border-indigo-200 text-indigo-700 font-bold shadow-xs'
                     : 'border-slate-200 hover:bg-slate-100 text-slate-600'
@@ -1767,7 +1868,7 @@ export const CommodityTransactionPage: React.FC<CommodityConfig> = ({
                   setMonitoringStartDate(getMonthStartString());
                   setMonitoringEndDate(getTodayString());
                 }}
-                className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold border transition-all ${
+                className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold border transition-colors cursor-pointer ${
                   monitoringStartDate === getMonthStartString() && monitoringEndDate === getTodayString()
                     ? 'bg-indigo-50 border-indigo-200 text-indigo-700 font-bold shadow-xs'
                     : 'border-slate-200 hover:bg-slate-100 text-slate-600'
@@ -1782,42 +1883,55 @@ export const CommodityTransactionPage: React.FC<CommodityConfig> = ({
 
       {/* Content: Transaksi Table (Penjualan / Pembelian / Retur) */}
       {activeTab !== 'STOK' && (
-        <div className="space-y-4">
+        <div className="space-y-4 min-w-0">
+          {isTxError && (
+            <QueryErrorAlert
+              title={`Gagal memuat daftar transaksi ${activeTab.toLowerCase().replace('_', ' ')}`}
+              error={txError}
+              onRetry={() => void refetchTx()}
+            />
+          )}
+
           {/* KPI Summary Cards */}
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-            <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm">
-              <div className="flex items-center justify-between text-slate-400">
+            <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm min-w-0">
+              <div className="flex items-center justify-between gap-2 text-slate-400">
                 <span className="text-xs font-bold uppercase tracking-wider">Total Keseluruhan Transaksi</span>
-                <Coins className="w-4 h-4 text-emerald-600" />
+                <Coins aria-hidden="true" className="w-4 h-4 text-emerald-600 shrink-0" />
               </div>
-              <p className="text-xl font-extrabold text-slate-900 font-mono mt-1.5">
-                {formatRupiah(txMeta.totalKeseluruhan ?? pageTotal)}
+              <p className="text-xl font-extrabold text-slate-900 font-mono tabular-nums mt-1.5">
+                {loadingTx ? '...' : isTxError ? '-' : formatRupiah(txMeta.totalKeseluruhan ?? pageTotal)}
               </p>
-              <span className="text-xs text-emerald-600 font-semibold mt-1 flex items-center gap-1">
-                Akumulasi Seluruh Halaman ({txMeta.total?.toLocaleString('id-ID') || txList.length} Transaksi)
+              <span className="text-xs text-emerald-700 font-semibold mt-1 flex items-center gap-1 tabular-nums">
+                {isTxError
+                  ? 'Data transaksi gagal dimuat'
+                  : `Akumulasi Seluruh Halaman (${(txMeta.total ?? txList.length).toLocaleString('id-ID')} Transaksi)`}
               </span>
             </div>
 
-            <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm">
-              <div className="flex items-center justify-between text-slate-400">
+            <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm min-w-0">
+              <div className="flex items-center justify-between gap-2 text-slate-400">
                 <span className="text-xs font-bold uppercase tracking-wider">Subtotal Halaman Ini</span>
-                <Wallet className="w-4 h-4 text-blue-500" />
+                <Wallet aria-hidden="true" className="w-4 h-4 text-blue-500 shrink-0" />
               </div>
-              <p className="text-xl font-extrabold text-blue-900 font-mono mt-1.5">
-                {formatRupiah(pageTotal)}
+              <p className="text-xl font-extrabold text-blue-900 font-mono tabular-nums mt-1.5">
+                {loadingTx ? '...' : isTxError ? '-' : formatRupiah(pageTotal)}
               </p>
-              <span className="text-xs text-slate-500 mt-1 block">
-                {activePageCount} Transaksi Aktif Ditampilkan
+              <span className="text-xs text-slate-500 mt-1 block tabular-nums">
+                {isTxError ? '-' : `${activePageCount} Transaksi Aktif Ditampilkan`}
               </span>
             </div>
 
-            <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm">
-              <div className="flex items-center justify-between text-slate-400">
+            <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm min-w-0">
+              <div className="flex items-center justify-between gap-2 text-slate-400">
                 <span className="text-xs font-bold uppercase tracking-wider">Volume Item (Halaman Ini)</span>
-                <Scale className="w-4 h-4 text-amber-500" />
+                <Scale aria-hidden="true" className="w-4 h-4 text-amber-500 shrink-0" />
               </div>
-              <p className="text-xl font-extrabold text-amber-800 font-mono mt-1.5">
-                {formatNumber(pageQtyTotal)} <span className="text-xs font-normal text-slate-500">Unit / Qty</span>
+              <p className="text-xl font-extrabold text-amber-800 font-mono tabular-nums mt-1.5">
+                {loadingTx ? '...' : isTxError ? '-' : formatNumber(pageQtyTotal)}{' '}
+                {!loadingTx && !isTxError && (
+                  <span className="text-xs font-sans font-normal text-slate-500">Unit / Qty</span>
+                )}
               </p>
               <span className="text-xs text-slate-500 mt-1 block">
                 Akumulasi Kuantitas Fisik
@@ -1831,10 +1945,10 @@ export const CommodityTransactionPage: React.FC<CommodityConfig> = ({
               <thead className="bg-slate-50 border-b border-slate-200 text-xs font-semibold text-slate-600 uppercase">
                 <tr>
                   <th className="p-4 w-12 text-center">No</th>
-                  <th className="p-4">Invoice & Tanggal</th>
+                  <th className="p-4">Invoice &amp; Tanggal</th>
                   <th className="p-4">Mitra / Pelanggan</th>
                   <th className="p-4">Metode Bayar</th>
-                  <th className="p-4">Item & Volume</th>
+                  <th className="p-4">Item &amp; Volume</th>
                   <th className="p-4 text-right">Total Transaksi</th>
                   <th className="p-4 text-center">Status</th>
                   <th className="p-4 text-center w-28">Aksi</th>
@@ -1847,16 +1961,22 @@ export const CommodityTransactionPage: React.FC<CommodityConfig> = ({
                       Memuat daftar transaksi komoditas...
                     </td>
                   </tr>
+                ) : isTxError ? (
+                  <tr>
+                    <td colSpan={8} className="p-10 text-center text-rose-700 text-sm font-medium">
+                      Daftar transaksi gagal dimuat. Klik Muat Ulang pada pesan error di atas.
+                    </td>
+                  </tr>
                 ) : txList.length === 0 ? (
                   <tr>
                     <td colSpan={8} className="p-10 text-center">
                       <p className="text-slate-500 font-medium text-sm">
                         {startDate || endDate
-                          ? `Tidak ada transaksi pada filter tanggal (${startDate || 'Awal'} s/d ${endDate || 'Kini'}).`
-                          : 'Tidak ada transaksi tercatat pada kategori ini.'}
+                          ? `Belum ada transaksi pada filter tanggal (${startDate || 'Awal'} s/d ${endDate || 'Kini'}).`
+                          : 'Belum ada transaksi pada kategori atau filter ini.'}
                       </p>
                       {(startDate || endDate) && (
-                        <div className="flex items-center justify-center gap-2 mt-3">
+                        <div className="flex flex-wrap items-center justify-center gap-2 mt-3">
                           <button
                             type="button"
                             onClick={() => {
@@ -1864,9 +1984,9 @@ export const CommodityTransactionPage: React.FC<CommodityConfig> = ({
                               setStartDate(m.startDate);
                               setEndDate(m.endDate);
                             }}
-                            className="px-3 py-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-xs font-bold rounded-lg border border-emerald-200 transition-all cursor-pointer"
+                            className="px-3 py-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-xs font-bold rounded-lg border border-emerald-200 transition-colors cursor-pointer"
                           >
-                            Lihat Bulan Lalu (Oktober 2026)
+                            Lihat Bulan Lalu
                           </button>
                           <button
                             type="button"
@@ -1874,7 +1994,7 @@ export const CommodityTransactionPage: React.FC<CommodityConfig> = ({
                               setStartDate('');
                               setEndDate('');
                             }}
-                            className="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold rounded-lg transition-all cursor-pointer"
+                            className="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold rounded-lg transition-colors cursor-pointer"
                           >
                             Tampilkan Semua Waktu
                           </button>
@@ -1897,14 +2017,14 @@ export const CommodityTransactionPage: React.FC<CommodityConfig> = ({
                           isBatal ? 'opacity-55 bg-slate-50/60' : ''
                         }`}
                       >
-                        <td className="p-4 text-center font-mono text-slate-400 text-xs">
+                        <td className="p-4 text-center font-mono tabular-nums text-slate-400 text-xs">
                           {(page - 1) * limit + idx + 1}
                         </td>
-                        <td className="p-4">
+                        <td className="p-4 whitespace-nowrap">
                           <p className={`font-bold font-mono text-xs ${isBatal ? 'line-through text-slate-500' : 'text-slate-900'}`}>
                             {tx.invoice}
                           </p>
-                          <span className="text-[11px] text-slate-400">
+                          <span className="text-[11px] text-slate-400 tabular-nums">
                             {tx.tanggal ? tx.tanggal.slice(0, 10) : '-'}
                           </span>
                         </td>
@@ -1916,7 +2036,7 @@ export const CommodityTransactionPage: React.FC<CommodityConfig> = ({
                             {tx.client?.type || 'Reguler'}
                           </span>
                         </td>
-                        <td className="p-4">
+                        <td className="p-4 whitespace-nowrap">
                           <span
                             className={`px-2 py-0.5 rounded text-[10px] font-bold ${
                               tx.paymentMethod === 'TUNAI'
@@ -1933,10 +2053,10 @@ export const CommodityTransactionPage: React.FC<CommodityConfig> = ({
                           <div className="font-medium text-slate-800">
                             {firstItem?.barang?.name || 'Produk Komoditas'}
                           </div>
-                          <span className="text-slate-500 font-mono">
+                          <span className="text-slate-500 font-mono tabular-nums">
                             {formatNumber(firstItem?.qty || 0)} {firstItem?.barang?.satuan?.name || 'Kg'}
                             {itemCount > 1 && (
-                              <span className="ml-1 text-blue-600 font-bold">
+                              <span className="ml-1 text-blue-600 font-bold tabular-nums">
                                 (+{itemCount - 1} item lain)
                               </span>
                             )}
@@ -1947,10 +2067,10 @@ export const CommodityTransactionPage: React.FC<CommodityConfig> = ({
                             </span>
                           )}
                         </td>
-                        <td className={`p-4 text-right font-mono font-bold text-xs ${isBatal ? 'line-through text-slate-400' : 'text-slate-900'}`}>
+                        <td className={`p-4 text-right font-mono tabular-nums font-bold text-xs whitespace-nowrap ${isBatal ? 'line-through text-slate-400' : 'text-slate-900'}`}>
                           <div>{formatRupiah(commodityTotal)}</div>
                           {isMultiCommodity && (
-                            <div className="text-[10px] font-normal text-slate-400" title={`Total nota belanja: ${formatRupiah(tx.total)}`}>
+                            <div className="text-[10px] font-normal text-slate-400 tabular-nums" title={`Total nota belanja: ${formatRupiah(tx.total)}`}>
                               Total Nota: {formatRupiah(tx.total)}
                             </div>
                           )}
@@ -1958,24 +2078,26 @@ export const CommodityTransactionPage: React.FC<CommodityConfig> = ({
                         <td className="p-4 text-center whitespace-nowrap">
                           {isBatal ? (
                             <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-bold bg-rose-50 text-rose-700 border border-rose-200">
-                              <XCircle className="w-3 h-3 text-rose-500" />
+                              <XCircle aria-hidden="true" className="w-3 h-3 text-rose-500 shrink-0" />
                               Dihapus
                             </span>
                           ) : (
                             <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
-                              <CheckCircle2 className="w-3 h-3 text-emerald-500" />
+                              <CheckCircle2 aria-hidden="true" className="w-3 h-3 text-emerald-500 shrink-0" />
                               Aktif
                             </span>
                           )}
                         </td>
                         <td className="p-4 text-center">
-                          <div className="flex items-center justify-center space-x-1">
+                          <div className="flex items-center justify-center gap-1">
                             <button
+                              type="button"
                               onClick={() => setDetailModalTx(tx)}
-                              className="p-1 text-slate-400 hover:text-blue-600 rounded"
+                              className="p-1 text-slate-400 hover:text-blue-600 rounded cursor-pointer"
                               title="Lihat Detail"
+                              aria-label={`Lihat detail transaksi ${tx.invoice}`}
                             >
-                              <Eye className="w-4 h-4" />
+                              <Eye aria-hidden="true" className="w-4 h-4" />
                             </button>
                             {(() => {
                               const canEditThis = tx.type === 'PEMBELIAN' ? canUpdatePembelian : canUpdatePenjualan;
@@ -1984,20 +2106,28 @@ export const CommodityTransactionPage: React.FC<CommodityConfig> = ({
                                 <>
                                   {!isBatal && canEditThis && (
                                     <button
+                                      type="button"
                                       onClick={() => handleOpenEdit(tx)}
-                                      className="p-1 text-slate-400 hover:text-emerald-600 rounded"
+                                      className="p-1 text-slate-400 hover:text-emerald-600 rounded cursor-pointer"
                                       title="Edit Transaksi"
+                                      aria-label={`Edit transaksi ${tx.invoice}`}
                                     >
-                                      <Edit2 className="w-4 h-4" />
+                                      <Edit2 aria-hidden="true" className="w-4 h-4" />
                                     </button>
                                   )}
                                   {!isBatal && canDeleteThis && (
                                     <button
-                                      onClick={() => setDeleteModalTx(tx)}
-                                      className="p-1 text-slate-400 hover:text-rose-600 rounded"
+                                      type="button"
+                                      onClick={() => {
+                                        setDeleteError(null);
+                                        deleteTxMutation.reset();
+                                        setDeleteModalTx(tx);
+                                      }}
+                                      className="p-1 text-slate-400 hover:text-rose-600 rounded cursor-pointer"
                                       title="Batalkan / Hapus Transaksi"
+                                      aria-label={`Hapus transaksi ${tx.invoice}`}
                                     >
-                                      <Trash2 className="w-4 h-4" />
+                                      <Trash2 aria-hidden="true" className="w-4 h-4" />
                                     </button>
                                   )}
                                 </>
@@ -2010,80 +2140,84 @@ export const CommodityTransactionPage: React.FC<CommodityConfig> = ({
                   })
                 )}
               </tbody>
-              <tfoot className="bg-slate-50 border-t-2 border-slate-300 font-bold text-xs">
-                <tr className="border-b border-slate-200 text-slate-600">
-                  <td colSpan={5} className="py-2.5 px-4 text-right">
-                    Subtotal Halaman Ini ({activePageCount} Transaksi Aktif):
-                  </td>
-                  <td className="py-2.5 px-4 text-right font-mono text-slate-800 whitespace-nowrap">
-                    {formatRupiah(pageTotal)}
-                  </td>
-                  <td colSpan={2}></td>
-                </tr>
-                <tr className="bg-blue-50/70 text-slate-900 font-extrabold text-[13px]">
-                  <td colSpan={5} className="py-3.5 px-4 text-right uppercase tracking-wider text-blue-900">
-                    Total Keseluruhan ({txMeta.total?.toLocaleString('id-ID') || txList.length} Transaksi):
-                  </td>
-                  <td className="py-3.5 px-4 text-right font-mono text-blue-700 whitespace-nowrap">
-                    {formatRupiah(txMeta.totalKeseluruhan ?? pageTotal)}
-                  </td>
-                  <td colSpan={2}></td>
-                </tr>
-              </tfoot>
+              {!loadingTx && !isTxError && (
+                <tfoot className="bg-slate-50 border-t-2 border-slate-300 font-bold text-xs">
+                  <tr className="border-b border-slate-200 text-slate-600">
+                    <td colSpan={5} className="py-2.5 px-4 text-right tabular-nums">
+                      Subtotal Halaman Ini ({activePageCount} Transaksi Aktif):
+                    </td>
+                    <td className="py-2.5 px-4 text-right font-mono tabular-nums text-slate-800 whitespace-nowrap">
+                      {formatRupiah(pageTotal)}
+                    </td>
+                    <td colSpan={2}></td>
+                  </tr>
+                  <tr className="bg-blue-50/70 text-slate-900 font-extrabold text-[13px]">
+                    <td colSpan={5} className="py-3.5 px-4 text-right uppercase tracking-wider text-blue-900 tabular-nums">
+                      Total Keseluruhan ({(txMeta.total ?? txList.length).toLocaleString('id-ID')} Transaksi):
+                    </td>
+                    <td className="py-3.5 px-4 text-right font-mono tabular-nums text-blue-700 whitespace-nowrap">
+                      {formatRupiah(txMeta.totalKeseluruhan ?? pageTotal)}
+                    </td>
+                    <td colSpan={2}></td>
+                  </tr>
+                </tfoot>
+              )}
             </table>
           </div>
 
           {/* Pagination & Show Entries */}
-          <Pagination
-            page={page}
-            limit={limit}
-            total={txMeta.total || 0}
-            totalPages={txMeta.totalPages}
-            onPageChange={(p) => setPage(p)}
-            onLimitChange={(l) => {
-              setLimit(l);
-              setPage(1);
-            }}
-            entityName="transaksi"
-          />
+          {!isTxError && (
+            <Pagination
+              page={page}
+              limit={limit}
+              total={txMeta.total || 0}
+              totalPages={txMeta.totalPages}
+              onPageChange={(p) => setPage(p)}
+              onLimitChange={(l) => {
+                setLimit(l);
+                setPage(1);
+              }}
+              entityName="transaksi"
+            />
+          )}
         </div>
         </div>
       )}
 
       {/* Content: MONITORING TAB (Telur / Pakan / Obat / Tray) */}
       {activeTab === 'STOK' && (
-        <div className="space-y-4">
+        <div className="space-y-4 min-w-0">
           {/* Header Sub-View Switch (Rekap Transaksi vs Sisa Stok Fisik Gudang) */}
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div className="flex items-center space-x-1.5 bg-slate-100 p-1 rounded-xl w-fit border border-slate-200 text-xs">
+            <div className="flex flex-wrap items-center gap-1.5 bg-slate-100 p-1 rounded-xl w-fit max-w-full border border-slate-200 text-xs">
               <button
                 type="button"
                 onClick={() => setMonitoringSubView('REKAP')}
-                className={`px-3 py-1.5 rounded-lg font-bold transition-all ${
+                className={`px-3 py-1.5 rounded-lg font-bold transition-colors cursor-pointer ${
                   monitoringSubView === 'REKAP'
                     ? 'bg-white text-slate-800 shadow-sm'
                     : 'text-slate-500 hover:text-slate-800'
                 }`}
               >
-                📊 Rekap {monitoringType === 'PEMBELIAN' ? 'Pembelian' : 'Penjualan'} ({monitoringPeriodeLabel})
+                Rekap {monitoringType === 'PEMBELIAN' ? 'Pembelian' : 'Penjualan'} ({monitoringPeriodeLabel})
               </button>
               <button
                 type="button"
                 onClick={() => setMonitoringSubView('GUDANG')}
-                className={`px-3 py-1.5 rounded-lg font-bold transition-all ${
+                className={`px-3 py-1.5 rounded-lg font-bold transition-colors cursor-pointer ${
                   monitoringSubView === 'GUDANG'
                     ? 'bg-white text-slate-800 shadow-sm'
                     : 'text-slate-500 hover:text-slate-800'
                 }`}
               >
-                📦 Sisa Stok Fisik Gudang
+                Sisa Stok Fisik Gudang
               </button>
             </div>
 
             {monitoringSubView === 'REKAP' && (
-              <div className="text-xs text-slate-500 flex items-center gap-2">
+              <div className="text-xs text-slate-500 flex flex-wrap items-center gap-2">
                 <span>Filter: <strong>{monitoringType}</strong></span>
-                <span>•</span>
+                <span aria-hidden="true">&bull;</span>
                 <span>Periode: <strong>{monitoringPeriodeLabel}</strong></span>
               </div>
             )}
@@ -2091,50 +2225,65 @@ export const CommodityTransactionPage: React.FC<CommodityConfig> = ({
 
           {monitoringSubView === 'REKAP' ? (
             <>
+              {isMonitoringError && (
+                <QueryErrorAlert
+                  title="Gagal memuat rekap monitoring transaksi"
+                  error={monitoringError}
+                  onRetry={() => void refetchMonitoring()}
+                />
+              )}
+
               {/* Summary Cards */}
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm flex items-center justify-between">
-                  <div>
+                <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm flex items-center justify-between gap-3 min-w-0">
+                  <div className="min-w-0">
                     <p className="text-[11px] font-bold text-slate-400 uppercase tracking-wider">
                       Ragam Barang {monitoringType === 'PEMBELIAN' ? 'Dibeli' : 'Dijual'}
                     </p>
-                    <p className="text-2xl font-black text-slate-800 mt-1">
-                      {monitoringSummary.totalItemCount} <span className="text-xs font-normal text-slate-400">produk</span>
+                    <p className="text-2xl font-black text-slate-800 mt-1 tabular-nums">
+                      {loadingMonitoring ? '...' : isMonitoringError ? '-' : monitoringSummary.totalItemCount}{' '}
+                      {!loadingMonitoring && !isMonitoringError && (
+                        <span className="text-xs font-normal text-slate-400">produk</span>
+                      )}
                     </p>
                   </div>
-                  <div className="w-10 h-10 rounded-xl bg-slate-100 flex items-center justify-center text-slate-600 font-bold">
-                    <Boxes className="w-5 h-5" />
+                  <div className="w-10 h-10 rounded-xl bg-slate-100 flex items-center justify-center text-slate-600 font-bold shrink-0">
+                    <Boxes aria-hidden="true" className="w-5 h-5" />
                   </div>
                 </div>
 
-                <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm flex items-center justify-between">
-                  <div>
+                <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm flex items-center justify-between gap-3 min-w-0">
+                  <div className="min-w-0">
                     <p className="text-[11px] font-bold text-slate-400 uppercase tracking-wider">
                       Total Jumlah ({monitoringType === 'PEMBELIAN' ? 'Volume Masuk' : 'Volume Keluar'})
                     </p>
-                    <p className="text-2xl font-black text-slate-900 mt-1 font-mono">
-                      {formatNumber(monitoringSummary.totalJumlah)}
+                    <p className="text-2xl font-black text-slate-900 mt-1 font-mono tabular-nums">
+                      {loadingMonitoring ? '...' : isMonitoringError ? '-' : formatNumber(monitoringSummary.totalJumlah)}
                     </p>
                   </div>
-                  <div className={`w-10 h-10 rounded-xl flex items-center justify-center font-bold ${
+                  <div className={`w-10 h-10 rounded-xl flex items-center justify-center font-bold shrink-0 ${
                     monitoringType === 'PEMBELIAN' ? 'bg-emerald-50 text-emerald-600' : 'bg-blue-50 text-blue-600'
                   }`}>
-                    {monitoringType === 'PEMBELIAN' ? <ArrowDownLeft className="w-5 h-5" /> : <ArrowUpRight className="w-5 h-5" />}
+                    {monitoringType === 'PEMBELIAN' ? (
+                      <ArrowDownLeft aria-hidden="true" className="w-5 h-5" />
+                    ) : (
+                      <ArrowUpRight aria-hidden="true" className="w-5 h-5" />
+                    )}
                   </div>
                 </div>
 
-                <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm flex items-center justify-between">
-                  <div>
+                <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm flex items-center justify-between gap-3 min-w-0">
+                  <div className="min-w-0">
                     <p className="text-[11px] font-bold text-slate-400 uppercase tracking-wider">
                       Total Nilai Rupiah
                     </p>
-                    <p className={`text-2xl font-black mt-1 font-mono ${
+                    <p className={`text-2xl font-black mt-1 font-mono tabular-nums ${
                       monitoringType === 'PEMBELIAN' ? 'text-emerald-700' : 'text-blue-700'
                     }`}>
-                      {formatRupiah(monitoringSummary.totalNominal)}
+                      {loadingMonitoring ? '...' : isMonitoringError ? '-' : formatRupiah(monitoringSummary.totalNominal)}
                     </p>
                   </div>
-                  <div className="w-10 h-10 rounded-xl bg-amber-50 flex items-center justify-center text-amber-600 font-bold">
+                  <div className="w-10 h-10 rounded-xl bg-amber-50 flex items-center justify-center text-amber-600 font-bold shrink-0">
                     Rp
                   </div>
                 </div>
@@ -2159,21 +2308,27 @@ export const CommodityTransactionPage: React.FC<CommodityConfig> = ({
                       {loadingMonitoring ? (
                         <tr>
                           <td colSpan={7} className="p-12 text-center text-slate-400">
-                            <div className="flex items-center justify-center space-x-2">
-                              <Loader2 className="w-5 h-5 animate-spin text-slate-400" />
+                            <div className="flex items-center justify-center gap-2">
+                              <Loader2 aria-hidden="true" className="w-5 h-5 animate-spin text-slate-400" />
                               <span>Memuat data {monitoringTabTitle.toLowerCase()}...</span>
                             </div>
+                          </td>
+                        </tr>
+                      ) : isMonitoringError ? (
+                        <tr>
+                          <td colSpan={7} className="p-10 text-center text-rose-700 text-sm font-medium">
+                            Data monitoring gagal dimuat. Klik Muat Ulang pada pesan error di atas.
                           </td>
                         </tr>
                       ) : monitoringRows.length === 0 ? (
                         <tr>
                           <td colSpan={7} className="p-12 text-center text-slate-400">
-                            <Boxes className="w-12 h-12 text-slate-300 mx-auto mb-2" />
+                            <Boxes aria-hidden="true" className="w-12 h-12 text-slate-300 mx-auto mb-2" />
                             <p className="font-bold text-slate-700 text-sm">
-                              Tidak ada transaksi {monitoringType === 'PEMBELIAN' ? 'Pembelian' : 'Penjualan'} pada periode {monitoringPeriodeLabel}.
+                              Belum ada transaksi {monitoringType === 'PEMBELIAN' ? 'Pembelian' : 'Penjualan'} pada periode {monitoringPeriodeLabel}.
                             </p>
                             <p className="text-xs text-slate-400 mt-1">
-                              Gunakan filter rentang tanggal atau ubah tipe transaksi di atas untuk melihat data lainnya.
+                              Ubah rentang tanggal atau tipe transaksi di atas untuk melihat data lainnya.
                             </p>
                           </td>
                         </tr>
@@ -2183,11 +2338,11 @@ export const CommodityTransactionPage: React.FC<CommodityConfig> = ({
                           return (
                             <React.Fragment key={r.barangId || idx}>
                               <tr className="hover:bg-slate-50/80 transition-colors">
-                                <td className="p-4 text-center font-mono text-slate-400 text-xs">
-                          {(page - 1) * limit + idx + 1}
-                        </td>
+                                <td className="p-4 text-center font-mono tabular-nums text-slate-400 text-xs">
+                                  {idx + 1}
+                                </td>
                                 <td className="p-4">
-                                   <div className="font-bold text-slate-900">{r.namaBarang}</div>
+                                  <div className="font-bold text-slate-900">{r.namaBarang}</div>
                                 </td>
                                 <td className="p-4">
                                   <span className="text-xs font-semibold px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700 border border-slate-200">
@@ -2197,10 +2352,10 @@ export const CommodityTransactionPage: React.FC<CommodityConfig> = ({
                                 <td className="p-4 text-xs font-medium text-slate-500">
                                   {r.satuan}
                                 </td>
-                                <td className="p-4 text-right font-mono font-bold text-slate-900 text-sm">
+                                <td className="p-4 text-right font-mono tabular-nums font-bold text-slate-900 text-sm whitespace-nowrap">
                                   {formatNumber(r.jumlah)}
                                 </td>
-                                <td className={`p-4 text-right font-mono font-bold text-sm ${
+                                <td className={`p-4 text-right font-mono tabular-nums font-bold text-sm whitespace-nowrap ${
                                   monitoringType === 'PEMBELIAN' ? 'text-emerald-700' : 'text-blue-700'
                                 }`}>
                                   {formatRupiah(r.total)}
@@ -2209,10 +2364,11 @@ export const CommodityTransactionPage: React.FC<CommodityConfig> = ({
                                   <button
                                     type="button"
                                     onClick={() => setExpandedBarangId(isExpanded ? null : r.barangId)}
-                                    className="px-2.5 py-1 text-xs font-semibold rounded-lg border border-slate-200 hover:bg-slate-100 text-slate-600 inline-flex items-center gap-1 shadow-sm transition-all"
+                                    aria-expanded={isExpanded}
+                                    className="px-2.5 py-1 text-xs font-semibold rounded-lg border border-slate-200 hover:bg-slate-100 text-slate-600 inline-flex items-center gap-1 shadow-xs transition-colors cursor-pointer tabular-nums"
                                   >
                                     <span>{r.txDetails.length} Nota</span>
-                                    <ChevronDown className={`w-3.5 h-3.5 transition-transform duration-200 ${isExpanded ? 'rotate-180' : ''}`} />
+                                    <ChevronDown aria-hidden="true" className={`w-3.5 h-3.5 transition-transform duration-200 ${isExpanded ? 'rotate-180' : ''}`} />
                                   </button>
                                 </td>
                               </tr>
@@ -2220,39 +2376,41 @@ export const CommodityTransactionPage: React.FC<CommodityConfig> = ({
                               {/* Dropdown rincian faktur per barang */}
                               {isExpanded && (
                                 <tr className="bg-slate-50/80">
-                                  <td colSpan={7} className="p-3 pl-12 pr-6">
-                                    <div className="bg-white rounded-xl border border-slate-200 p-3 shadow-inner">
+                                  <td colSpan={7} className="p-3 sm:pl-12 sm:pr-6">
+                                    <div className="bg-white rounded-xl border border-slate-200 p-3">
                                       <p className="text-[11px] font-bold text-slate-500 uppercase mb-2">
                                         Rincian Nota Transaksi — {r.namaBarang} ({monitoringPeriodeLabel})
                                       </p>
-                                      <table className="w-full text-xs text-left">
-                                        <thead className="bg-slate-100 text-slate-600 font-semibold border-b">
-                                          <tr>
-                                            <th className="p-2">No. Faktur</th>
-                                            <th className="p-2">Tanggal</th>
-                                            <th className="p-2">Mitra / Klien</th>
-                                            <th className="p-2 text-right">Kuantitas</th>
-                                            <th className="p-2 text-right">Harga Satuan</th>
-                                            <th className="p-2 text-right">Subtotal</th>
-                                          </tr>
-                                        </thead>
-                                        <tbody className="divide-y divide-slate-100 font-mono">
-                                          {r.txDetails.map((td, tdIdx) => (
-                                            <tr key={td.id || tdIdx}>
-                                              <td className="p-2 font-bold font-sans text-slate-800">{td.invoice}</td>
-                                              <td className="p-2 font-sans text-slate-500">{formatTanggal(td.tanggal)}</td>
-                                              <td className="p-2 font-sans text-slate-600">{td.clientName}</td>
-                                              <td className="p-2 text-right text-slate-900">{formatNumber(td.qty)} {r.satuan}</td>
-                                              <td className="p-2 text-right text-slate-600">{formatRupiah(td.hargaSatuan)}</td>
-                                              <td className={`p-2 text-right font-bold ${
-                                                monitoringType === 'PEMBELIAN' ? 'text-emerald-700' : 'text-blue-700'
-                                              }`}>
-                                                {formatRupiah(td.subtotal)}
-                                              </td>
+                                      <div className="overflow-x-auto">
+                                        <table className="w-full text-xs text-left">
+                                          <thead className="bg-slate-100 text-slate-600 font-semibold border-b">
+                                            <tr>
+                                              <th className="p-2">No. Faktur</th>
+                                              <th className="p-2">Tanggal</th>
+                                              <th className="p-2">Mitra / Klien</th>
+                                              <th className="p-2 text-right">Kuantitas</th>
+                                              <th className="p-2 text-right">Harga Satuan</th>
+                                              <th className="p-2 text-right">Subtotal</th>
                                             </tr>
-                                          ))}
-                                        </tbody>
-                                      </table>
+                                          </thead>
+                                          <tbody className="divide-y divide-slate-100 font-mono">
+                                            {r.txDetails.map((td, tdIdx) => (
+                                              <tr key={td.id || tdIdx}>
+                                                <td className="p-2 font-bold font-sans text-slate-800 whitespace-nowrap">{td.invoice}</td>
+                                                <td className="p-2 font-sans text-slate-500 whitespace-nowrap">{formatDateIndo(td.tanggal)}</td>
+                                                <td className="p-2 font-sans text-slate-600">{td.clientName}</td>
+                                                <td className="p-2 text-right text-slate-900 tabular-nums whitespace-nowrap">{formatNumber(td.qty)} {r.satuan}</td>
+                                                <td className="p-2 text-right text-slate-600 tabular-nums whitespace-nowrap">{formatRupiah(td.hargaSatuan)}</td>
+                                                <td className={`p-2 text-right font-bold tabular-nums whitespace-nowrap ${
+                                                  monitoringType === 'PEMBELIAN' ? 'text-emerald-700' : 'text-blue-700'
+                                                }`}>
+                                                  {formatRupiah(td.subtotal)}
+                                                </td>
+                                              </tr>
+                                            ))}
+                                          </tbody>
+                                        </table>
+                                      </div>
                                     </div>
                                   </td>
                                 </tr>
@@ -2262,16 +2420,16 @@ export const CommodityTransactionPage: React.FC<CommodityConfig> = ({
                         })
                       )}
                     </tbody>
-                    {monitoringRows.length > 0 && (
+                    {!loadingMonitoring && !isMonitoringError && monitoringRows.length > 0 && (
                       <tfoot className="bg-slate-100/90 font-bold text-xs border-t-2 border-slate-200">
                         <tr>
-                          <td colSpan={4} className="p-4 text-right uppercase text-slate-700 tracking-wider">
+                          <td colSpan={4} className="p-4 text-right uppercase text-slate-700 tracking-wider tabular-nums">
                             TOTAL KESELURUHAN ({monitoringRows.length} BARANG):
                           </td>
-                          <td className="p-4 text-right font-mono font-black text-slate-900 text-base">
+                          <td className="p-4 text-right font-mono tabular-nums font-black text-slate-900 text-base whitespace-nowrap">
                             {formatNumber(monitoringSummary.totalJumlah)}
                           </td>
-                          <td className={`p-4 text-right font-mono font-black text-base ${
+                          <td className={`p-4 text-right font-mono tabular-nums font-black text-base whitespace-nowrap ${
                             monitoringType === 'PEMBELIAN' ? 'text-emerald-800' : 'text-blue-800'
                           }`}>
                             {formatRupiah(monitoringSummary.totalNominal)}
@@ -2286,80 +2444,96 @@ export const CommodityTransactionPage: React.FC<CommodityConfig> = ({
             </>
           ) : (
             /* Sub-View: Sisa Stok Fisik Gudang */
-            <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
-              <div className="p-4 border-b border-slate-100 bg-slate-50/50">
-                <h3 className="font-extrabold text-sm text-slate-800">
-                  Status Sisa Persediaan Fisik Gudang
-                </h3>
-                <p className="text-xs text-slate-400 mt-0.5">
-                  Posisi saldo stok fisik dan valuasi persediaan saat ini
-                </p>
-              </div>
-              <div className="overflow-x-auto">
-                <table className="w-full text-left text-sm">
-                  <thead className="bg-slate-50 border-b border-slate-200 text-xs font-semibold text-slate-600 uppercase">
-                    <tr>
-                      <th className="p-4 w-12 text-center">No</th>
-                      <th className="p-4">Kode & Nama Barang</th>
-                      <th className="p-4">Jenis Komoditas</th>
-                      <th className="p-4">Satuan</th>
-                      <th className="p-4 text-right">Sisa Stok Fisik</th>
-                      <th className="p-4 text-right">Harga Pokok Rata-rata</th>
-                      <th className="p-4 text-right">Total Valuasi Persediaan</th>
-                      <th className="p-4 text-center">Status</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100">
-                    {loadingStock ? (
+            <div className="space-y-4">
+              {isStockError && (
+                <QueryErrorAlert
+                  title="Gagal memuat sisa stok fisik gudang"
+                  error={stockError}
+                  onRetry={() => void refetchStock()}
+                />
+              )}
+
+              <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+                <div className="p-4 border-b border-slate-100 bg-slate-50/50">
+                  <h3 className="font-extrabold text-sm text-slate-800">
+                    Status Sisa Persediaan Fisik Gudang
+                  </h3>
+                  <p className="text-xs text-slate-400 mt-0.5">
+                    Posisi saldo stok fisik dan valuasi persediaan saat ini
+                  </p>
+                </div>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-sm">
+                    <thead className="bg-slate-50 border-b border-slate-200 text-xs font-semibold text-slate-600 uppercase">
                       <tr>
-                        <td colSpan={8} className="p-10 text-center text-slate-400">
-                          Memuat status persediaan komoditas...
-                        </td>
+                        <th className="p-4 w-12 text-center">No</th>
+                        <th className="p-4">Kode &amp; Nama Barang</th>
+                        <th className="p-4">Jenis Komoditas</th>
+                        <th className="p-4">Satuan</th>
+                        <th className="p-4 text-right">Sisa Stok Fisik</th>
+                        <th className="p-4 text-right">Harga Pokok Rata-rata</th>
+                        <th className="p-4 text-right">Total Valuasi Persediaan</th>
+                        <th className="p-4 text-center">Status</th>
                       </tr>
-                    ) : filteredStock.length === 0 ? (
-                      <tr>
-                        <td colSpan={8} className="p-10 text-center text-slate-400">
-                          Tidak ada barang yang terdaftar pada komoditas ini.
-                        </td>
-                      </tr>
-                    ) : (
-                      filteredStock.map((item: any, idx: number) => {
-                        const isLow = Number(item.totalStok) <= Number(item.stokMinimum || 5);
-                        return (
-                          <tr key={item.id || idx} className="hover:bg-slate-50/80">
-                            <td className="p-4 text-center font-mono text-slate-400 text-xs">
-                          {(page - 1) * limit + idx + 1}
-                        </td>
-                            <td className="p-4">
-                              <div className="font-bold text-slate-800">{item.name || item.barang}</div>
-                              <div className="text-[11px] font-mono text-slate-400">{item.code || `ID-${item.id}`}</div>
-                            </td>
-                            <td className="p-4 text-xs text-slate-600">{item.jenis || '-'}</td>
-                            <td className="p-4 text-xs font-medium text-slate-500">{item.satuan || 'Kg'}</td>
-                            <td className="p-4 text-right font-mono font-bold text-slate-900">
-                              {formatNumber(item.totalStok)}
-                            </td>
-                            <td className="p-4 text-right font-mono text-slate-500 text-xs">
-                              {formatRupiah(item.hargaRataRata)}
-                            </td>
-                            <td className="p-4 text-right font-mono font-bold text-emerald-700">
-                              {formatRupiah(item.nilaiStok)}
-                            </td>
-                            <td className="p-4 text-center">
-                              <span
-                                className={`px-2 py-0.5 rounded-full text-xs font-semibold ${
-                                  isLow ? 'bg-amber-100 text-amber-800' : 'bg-emerald-100 text-emerald-800'
-                                }`}
-                              >
-                                {isLow ? 'Stok Rendah' : 'Tersedia'}
-                              </span>
-                            </td>
-                          </tr>
-                        );
-                      })
-                    )}
-                  </tbody>
-                </table>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {loadingStock ? (
+                        <tr>
+                          <td colSpan={8} className="p-10 text-center text-slate-400">
+                            Memuat status persediaan komoditas...
+                          </td>
+                        </tr>
+                      ) : isStockError ? (
+                        <tr>
+                          <td colSpan={8} className="p-10 text-center text-rose-700 text-sm font-medium">
+                            Data stok gudang gagal dimuat. Klik Muat Ulang pada pesan error di atas.
+                          </td>
+                        </tr>
+                      ) : filteredStock.length === 0 ? (
+                        <tr>
+                          <td colSpan={8} className="p-10 text-center text-slate-400">
+                            Tidak ada barang yang terdaftar pada komoditas atau filter pencarian ini.
+                          </td>
+                        </tr>
+                      ) : (
+                        filteredStock.map((item: any, idx: number) => {
+                          const isLow = Number(item.totalStok) <= Number(item.stokMinimum || 5);
+                          return (
+                            <tr key={item.id || idx} className="hover:bg-slate-50/80">
+                              <td className="p-4 text-center font-mono tabular-nums text-slate-400 text-xs">
+                                {idx + 1}
+                              </td>
+                              <td className="p-4">
+                                <div className="font-bold text-slate-800">{item.name || item.barang}</div>
+                                <div className="text-[11px] font-mono text-slate-400">{item.code || `ID-${item.id}`}</div>
+                              </td>
+                              <td className="p-4 text-xs text-slate-600">{item.jenis || '-'}</td>
+                              <td className="p-4 text-xs font-medium text-slate-500">{item.satuan || 'Kg'}</td>
+                              <td className="p-4 text-right font-mono tabular-nums font-bold text-slate-900 whitespace-nowrap">
+                                {formatNumber(item.totalStok)}
+                              </td>
+                              <td className="p-4 text-right font-mono tabular-nums text-slate-500 text-xs whitespace-nowrap">
+                                {formatRupiah(item.hargaRataRata)}
+                              </td>
+                              <td className="p-4 text-right font-mono tabular-nums font-bold text-emerald-700 whitespace-nowrap">
+                                {formatRupiah(item.nilaiStok)}
+                              </td>
+                              <td className="p-4 text-center whitespace-nowrap">
+                                <span
+                                  className={`px-2 py-0.5 rounded-full text-xs font-semibold ${
+                                    isLow ? 'bg-amber-100 text-amber-800' : 'bg-emerald-100 text-emerald-800'
+                                  }`}
+                                >
+                                  {isLow ? 'Stok Rendah' : 'Tersedia'}
+                                </span>
+                              </td>
+                            </tr>
+                          );
+                        })
+                      )}
+                    </tbody>
+                  </table>
+                </div>
               </div>
             </div>
           )}
@@ -2368,35 +2542,56 @@ export const CommodityTransactionPage: React.FC<CommodityConfig> = ({
 
       {/* ================= MODAL TAMBAH TRANSAKSI ================= */}
       {isAddModalOpen && (
-        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-2xl overflow-hidden animate-in fade-in duration-150">
-            <div className="p-5 border-b border-slate-100 flex items-center justify-between bg-slate-50">
-              <h3 className="font-bold text-slate-900 text-base flex items-center gap-2">
-                <Plus className="w-5 h-5 text-emerald-600" />
-                <span>
+        <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-2xl overflow-hidden">
+            <div className="p-5 border-b border-slate-100 flex items-center justify-between bg-slate-50 gap-3">
+              <h3 className="font-bold text-slate-900 text-base flex items-center gap-2 min-w-0">
+                <Plus aria-hidden="true" className="w-5 h-5 text-emerald-600 shrink-0" />
+                <span className="truncate">
                   Catat Transaksi {formType.replace('_', ' ')} ({title})
                 </span>
               </h3>
               <button
+                type="button"
+                aria-label="Tutup modal tambah transaksi"
                 onClick={() => setIsAddModalOpen(false)}
-                className="p-1 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-200"
+                className="p-1 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-200 cursor-pointer shrink-0"
               >
-                <X className="w-5 h-5" />
+                <X aria-hidden="true" className="w-5 h-5" />
               </button>
             </div>
 
-            <form onSubmit={handleSubmitAdd} className="p-6 space-y-4 max-h-[80vh] overflow-y-auto">
+            <form onSubmit={handleSubmitAdd} className="p-5 sm:p-6 space-y-4 max-h-[80vh] overflow-y-auto">
+              {isClientsError && (
+                <QueryErrorAlert
+                  title="Gagal memuat daftar mitra"
+                  error={clientsError}
+                  onRetry={() => void refetchClients()}
+                />
+              )}
+              {isBarangsError && (
+                <QueryErrorAlert
+                  title="Gagal memuat daftar barang"
+                  error={barangsError}
+                  onRetry={() => void refetchBarangs()}
+                />
+              )}
+              {formType.startsWith('RETUR') && isOriginalTxError && (
+                <QueryErrorAlert
+                  title="Gagal memuat daftar faktur asal"
+                  error={originalTxError}
+                  onRetry={() => void refetchOriginalTx()}
+                />
+              )}
+
               {/* Alert message if error */}
               {formError && (
-                <div className="p-3 bg-rose-50 border border-rose-200 rounded-xl text-rose-800 text-xs flex items-center space-x-2">
-                  <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
-                  <span>{formError}</span>
-                </div>
+                <QueryErrorAlert title="Transaksi belum tersimpan" error={formError} />
               )}
 
               {/* 1. Baris Pertama: Jenis Transaksi (READONLY) & Tanggal Transaksi */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div>
+                <div className="min-w-0">
                   <label className="block text-xs font-bold text-slate-600 uppercase mb-1">
                     Jenis Transaksi (Read-Only)
                   </label>
@@ -2409,9 +2604,9 @@ export const CommodityTransactionPage: React.FC<CommodityConfig> = ({
                         : 'bg-rose-50 border-rose-300 text-rose-800'
                     }`}
                   >
-                    {formType === 'PEMBELIAN' && <ArrowDownLeft className="w-4 h-4 text-emerald-600 shrink-0" />}
-                    {formType === 'PENJUALAN' && <ArrowUpRight className="w-4 h-4 text-blue-600 shrink-0" />}
-                    {formType.startsWith('RETUR') && <RotateCcw className="w-4 h-4 text-rose-600 shrink-0" />}
+                    {formType === 'PEMBELIAN' && <ArrowDownLeft aria-hidden="true" className="w-4 h-4 text-emerald-600 shrink-0" />}
+                    {formType === 'PENJUALAN' && <ArrowUpRight aria-hidden="true" className="w-4 h-4 text-blue-600 shrink-0" />}
+                    {formType.startsWith('RETUR') && <RotateCcw aria-hidden="true" className="w-4 h-4 text-rose-600 shrink-0" />}
                     <span>
                       {formType === 'PEMBELIAN'
                         ? isEgg || commodityKey === 'telur'
@@ -2440,11 +2635,12 @@ export const CommodityTransactionPage: React.FC<CommodityConfig> = ({
                   </div>
                 </div>
 
-                <div>
-                  <label className="block text-xs font-bold text-slate-600 uppercase mb-1">
+                <div className="min-w-0">
+                  <label htmlFor="add-tx-tanggal" className="block text-xs font-bold text-slate-600 uppercase mb-1">
                     Tanggal Transaksi
                   </label>
                   <input
+                    id="add-tx-tanggal"
                     type="date"
                     value={formTanggal}
                     onChange={(e) => setFormTanggal(e.target.value)}
@@ -2459,8 +2655,8 @@ export const CommodityTransactionPage: React.FC<CommodityConfig> = ({
                 <>
                   {/* LANGKAH 1: PILIH TRANSAKSI ASAL YANG DIRETUR */}
                   <div className="p-4 bg-amber-50/70 rounded-xl border border-amber-200 space-y-2.5">
-                    <div className="flex items-center space-x-2">
-                      <RotateCcw className="w-4 h-4 text-amber-700" />
+                    <div className="flex items-center gap-2">
+                      <RotateCcw aria-hidden="true" className="w-4 h-4 text-amber-700 shrink-0" />
                       <p className="text-xs font-extrabold text-amber-800 uppercase">
                         Langkah 1: Pilih Faktur Transaksi Asal yang Diretur *
                       </p>
@@ -2470,7 +2666,7 @@ export const CommodityTransactionPage: React.FC<CommodityConfig> = ({
                       transactions={filteredOriginalTransactions}
                       value={selectedOriginalTxId}
                       onChange={(txId) => handleOriginalTxSelect(txId)}
-                      placeholder="🔍 Cari faktur transaksi asal (ketik no. nota, nama mitra, atau produk)..."
+                      placeholder="Cari faktur transaksi asal (ketik no. nota, nama mitra, atau produk)..."
                       required
                     />
 
@@ -2478,35 +2674,36 @@ export const CommodityTransactionPage: React.FC<CommodityConfig> = ({
                       <div className="p-2.5 bg-white/90 rounded-lg border border-amber-200 text-xs text-amber-900 grid grid-cols-1 sm:grid-cols-3 gap-2 font-medium">
                         <div><span className="text-slate-500">No. Faktur:</span> <strong className="font-mono">{selectedOriginalTx.invoice}</strong></div>
                         <div><span className="text-slate-500">Klien / Mitra:</span> <strong>{selectedOriginalTx.client?.name || 'Umum'}</strong></div>
-                        <div><span className="text-slate-500">Total Asli:</span> <strong className="text-emerald-700">{formatRupiah(selectedOriginalTx.total)}</strong></div>
+                        <div><span className="text-slate-500">Total Asli:</span> <strong className="text-emerald-700 font-mono tabular-nums">{formatRupiah(selectedOriginalTx.total)}</strong></div>
                       </div>
                     )}
                   </div>
 
                   {/* IDENTITAS KLIEN & METODE PENGEMBALIAN (TERKUNCI DARI TRANSAKSI ASAL) */}
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    <div>
+                    <div className="min-w-0">
                       <SearchableClientSelect
                         clients={availableClients}
                         value={formClientId}
                         onChange={(id) => handleClientSelect(id)}
                         balanceType={formType === 'RETUR_PEMBELIAN' ? 'hutang' : 'piutang'}
                         label="Klien / Mitra (Terkunci dari Faktur Asal)"
-                        placeholder={selectedOriginalTx ? 'Klien terpilih otomatis...' : 'Pilih faktur transaksi asal di atas...'}
+                        placeholder={selectedOriginalTx ? 'Klien mengikuti faktur asal...' : 'Pilih faktur transaksi asal di atas...'}
                         disabled={true}
                         required
                       />
                       <p className="text-[11px] text-slate-500 mt-1 flex items-center gap-1">
-                        <Lock className="w-3 h-3 text-slate-400" />
-                        <span>Klien disinkronkan otomatis dari faktur transaksi asal.</span>
+                        <Lock aria-hidden="true" className="w-3 h-3 text-slate-400 shrink-0" />
+                        <span>Klien mengikuti faktur transaksi asal dan tidak dapat diubah.</span>
                       </p>
                     </div>
 
-                    <div>
-                      <label className="block text-xs font-bold text-slate-600 uppercase mb-1">
+                    <div className="min-w-0">
+                      <label htmlFor="add-retur-payment-account" className="block text-xs font-bold text-slate-600 uppercase mb-1">
                         Akun Pengembalian ({formType === 'RETUR_PEMBELIAN' ? 'Hutang / Kas / Bank' : 'Piutang / Kas / Bank'})
                       </label>
                       <select
+                        id="add-retur-payment-account"
                         value={formPaymentAccountId}
                         disabled={true}
                         className="w-full border border-slate-200 rounded-xl p-2.5 text-xs font-bold bg-slate-100 text-slate-600 cursor-not-allowed opacity-90"
@@ -2520,12 +2717,13 @@ export const CommodityTransactionPage: React.FC<CommodityConfig> = ({
                     </div>
                   </div>
 
-                  {/* CATATAN RETUR (DEFAULT OTOMATIS) */}
+                  {/* CATATAN RETUR */}
                   <div>
-                    <label className="block text-xs font-bold text-slate-600 uppercase mb-1">
+                    <label htmlFor="add-retur-keterangan" className="block text-xs font-bold text-slate-600 uppercase mb-1">
                       Catatan / Keterangan Retur
                     </label>
                     <input
+                      id="add-retur-keterangan"
                       type="text"
                       value={formKeterangan}
                       onChange={(e) => setFormKeterangan(e.target.value)}
@@ -2546,54 +2744,59 @@ export const CommodityTransactionPage: React.FC<CommodityConfig> = ({
 
                     {returItems.length > 0 ? (
                       <div className="border border-slate-200 rounded-xl overflow-hidden bg-white">
-                        <table className="w-full text-xs text-left">
-                          <thead className="bg-slate-100 font-bold text-slate-600">
-                            <tr>
-                              <th className="p-2.5">Nama Barang</th>
-                              <th className="p-2.5 text-right">Kuantitas Asli</th>
-                              <th className="p-2.5 text-right">Harga Satuan</th>
-                              <th className="p-2.5 text-right w-36">Kuantitas Retur</th>
-                              <th className="p-2.5 text-right">Subtotal Retur</th>
-                            </tr>
-                          </thead>
-                          <tbody className="divide-y divide-slate-100 font-mono">
-                            {returItems.map((r, rIdx) => (
-                              <tr key={r.barangId || rIdx} className="hover:bg-slate-50">
-                                <td className="p-2.5 font-bold font-sans text-slate-800">{r.barangName}</td>
-                                <td className="p-2.5 text-right text-slate-600">
-                                  {r.originalQty}
-                                </td>
-                                <td className="p-2.5 text-right text-slate-600">
-                                  {formatRupiah(r.hargaSatuan)}
-                                </td>
-                                <td className="p-2.5 text-right">
-                                  <input
-                                    type="number"
-                                    min="0"
-                                    max={r.originalQty}
-                                    step="any"
-                                    value={r.returQty || ''}
-                                    onChange={(e) => {
-                                      const val = Number(e.target.value);
-                                      const updated = [...returItems];
-                                      updated[rIdx].returQty = val;
-                                      setReturItems(updated);
-                                    }}
-                                    placeholder="0"
-                                    className="w-24 border border-slate-300 rounded-lg p-1 text-right font-mono font-bold text-rose-700 bg-rose-50/50 focus:ring-2 focus:ring-rose-500"
-                                  />
-                                </td>
-                                <td className="p-2.5 text-right font-bold text-rose-700">
-                                  {formatRupiah((r.returQty || 0) * r.hargaSatuan)}
-                                </td>
+                        <div className="overflow-x-auto">
+                          <table className="w-full text-xs text-left">
+                            <thead className="bg-slate-100 font-bold text-slate-600">
+                              <tr>
+                                <th className="p-2.5">Nama Barang</th>
+                                <th className="p-2.5 text-right">Kuantitas Asli</th>
+                                <th className="p-2.5 text-right">Harga Satuan</th>
+                                <th className="p-2.5 text-right w-36">Kuantitas Retur</th>
+                                <th className="p-2.5 text-right">Subtotal Retur</th>
                               </tr>
-                            ))}
-                          </tbody>
-                        </table>
+                            </thead>
+                            <tbody className="divide-y divide-slate-100 font-mono">
+                              {returItems.map((r, rIdx) => (
+                                <tr key={r.barangId || rIdx} className="hover:bg-slate-50">
+                                  <td className="p-2.5 font-bold font-sans text-slate-800">{r.barangName}</td>
+                                  <td className="p-2.5 text-right text-slate-600 tabular-nums whitespace-nowrap">
+                                    {r.originalQty}
+                                  </td>
+                                  <td className="p-2.5 text-right text-slate-600 tabular-nums whitespace-nowrap">
+                                    {formatRupiah(r.hargaSatuan)}
+                                  </td>
+                                  <td className="p-2.5 text-right">
+                                    <input
+                                      type="number"
+                                      aria-label={`Kuantitas retur ${r.barangName}`}
+                                      min="0"
+                                      max={r.originalQty}
+                                      step="any"
+                                      value={r.returQty || ''}
+                                      onChange={(e) => {
+                                        const val = e.target.value === '' ? 0 : Number(e.target.value);
+                                        setReturItems((prev) =>
+                                          prev.map((item, idx) =>
+                                            idx === rIdx ? { ...item, returQty: Number.isFinite(val) ? val : 0 } : item,
+                                          ),
+                                        );
+                                      }}
+                                      placeholder="0"
+                                      className="w-24 border border-slate-300 rounded-lg p-1 text-right font-mono tabular-nums font-bold text-rose-700 bg-rose-50/50 focus:ring-2 focus:ring-rose-500"
+                                    />
+                                  </td>
+                                  <td className="p-2.5 text-right font-bold text-rose-700 tabular-nums whitespace-nowrap">
+                                    {formatRupiah((r.returQty || 0) * r.hargaSatuan)}
+                                  </td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
                       </div>
                     ) : (
-                      <div className="p-6 text-center text-slate-400 bg-white rounded-xl border border-dashed border-slate-200 text-xs">
-                        Silakan pilih faktur transaksi asal pada Langkah 1 di atas untuk memuat daftar barang yang dapat diretur.
+                      <div className="p-6 text-center text-slate-500 bg-white rounded-xl border border-dashed border-slate-200 text-xs">
+                        Pilih faktur transaksi asal pada Langkah 1 di atas untuk memuat daftar barang yang dapat diretur.
                       </div>
                     )}
                   </div>
@@ -2602,7 +2805,7 @@ export const CommodityTransactionPage: React.FC<CommodityConfig> = ({
                 <>
                   {/* 2. Baris Kedua: Searchable Client Select & Metode Pembayaran Akun Kategori */}
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    <div>
+                    <div className="min-w-0">
                       <SearchableClientSelect
                         clients={availableClients}
                         value={formClientId}
@@ -2626,27 +2829,28 @@ export const CommodityTransactionPage: React.FC<CommodityConfig> = ({
                         placeholder={
                           formType === 'PEMBELIAN'
                             ? isEgg || commodityKey === 'telur'
-                              ? '🔍 Cari nama peternak...'
+                              ? 'Cari nama peternak...'
                               : commodityKey === 'pakan'
-                              ? '🔍 Cari supplier sentrat...'
+                              ? 'Cari supplier sentrat...'
                               : commodityKey === 'obat'
-                              ? '🔍 Cari supplier obat...'
+                              ? 'Cari supplier obat...'
                               : commodityKey === 'tray'
-                              ? '🔍 Cari supplier tray...'
-                              : '🔍 Cari supplier...'
+                              ? 'Cari supplier tray...'
+                              : 'Cari supplier...'
                             : isEgg || commodityKey === 'telur'
-                            ? '🔍 Cari pedagang / pembeli telur...'
-                            : '🔍 Cari peternak, karyawan, truk...'
+                            ? 'Cari pedagang / pembeli telur...'
+                            : 'Cari peternak, karyawan, truk...'
                         }
                         required
                       />
                     </div>
 
-                    <div>
-                      <label className="block text-xs font-bold text-slate-600 uppercase mb-1">
+                    <div className="min-w-0">
+                      <label htmlFor="add-tx-payment-account" className="block text-xs font-bold text-slate-600 uppercase mb-1">
                         Metode Pembayaran (Akun Kas / Bank / {formType === 'PEMBELIAN' ? 'Hutang' : 'Piutang'})
                       </label>
                       <select
+                        id="add-tx-payment-account"
                         value={formPaymentAccountId}
                         onChange={(e) => {
                           const selectedId = Number(e.target.value);
@@ -2673,10 +2877,11 @@ export const CommodityTransactionPage: React.FC<CommodityConfig> = ({
 
                   {/* 3. Baris Ketiga: Catatan Transaksi */}
                   <div>
-                    <label className="block text-xs font-bold text-slate-600 uppercase mb-1">
+                    <label htmlFor="add-tx-keterangan" className="block text-xs font-bold text-slate-600 uppercase mb-1">
                       Catatan / Keterangan Transaksi
                     </label>
                     <input
+                      id="add-tx-keterangan"
                       type="text"
                       value={formKeterangan}
                       onChange={(e) => setFormKeterangan(e.target.value)}
@@ -2687,12 +2892,12 @@ export const CommodityTransactionPage: React.FC<CommodityConfig> = ({
 
                   {/* 4. FLOW TRANSAKSI MULTI-ITEM (PEMBELIAN & PENJUALAN) */}
                   <div className="p-4 bg-slate-50 rounded-xl border border-slate-200 space-y-3">
-                  <div className="flex items-center justify-between">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
                     <p className="text-xs font-extrabold text-slate-700 uppercase flex items-center gap-1.5">
-                      <ShoppingCart className="w-4 h-4 text-emerald-600" />
+                      <ShoppingCart aria-hidden="true" className="w-4 h-4 text-emerald-600 shrink-0" />
                       <span>Input Item Transaksi (Bisa Lebih dari 1 Barang)</span>
                     </p>
-                    <span className="text-[11px] text-slate-400">
+                    <span className="text-[11px] text-slate-500 tabular-nums">
                       {cartItems.length} item dimasukkan
                     </span>
                   </div>
@@ -2716,14 +2921,14 @@ export const CommodityTransactionPage: React.FC<CommodityConfig> = ({
                       }
                       placeholder={
                         isEgg || commodityKey === 'telur'
-                          ? '🔍 Ketik nama produk telur (misal: Telur Ayam Ras)...'
+                          ? 'Ketik nama produk telur (misal: Telur Ayam Ras)...'
                           : commodityKey === 'pakan'
-                          ? '🔍 Ketik nama pakan/sentrat...'
+                          ? 'Ketik nama pakan/sentrat...'
                           : commodityKey === 'obat'
-                          ? '🔍 Ketik nama obat/medis...'
+                          ? 'Ketik nama obat/medis...'
                           : commodityKey === 'tray'
-                          ? '🔍 Ketik nama egg tray...'
-                          : '🔍 Ketik nama produk...'
+                          ? 'Ketik nama egg tray...'
+                          : 'Ketik nama produk...'
                       }
                       required
                     />
@@ -2731,35 +2936,35 @@ export const CommodityTransactionPage: React.FC<CommodityConfig> = ({
 
                   {selectedBarangObj && (
                     <div className="flex flex-wrap items-center justify-between px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs gap-2">
-                      <div className="flex items-center space-x-2">
+                      <div className="flex items-center gap-2">
                         <span className="text-slate-500 font-medium">Sisa Stok Fisik:</span>
                         <span
-                          className={`font-mono font-bold ${
+                          className={`font-mono tabular-nums font-bold ${
                             (selectedBarangStockInfo?.totalStok ?? 0) > 0 ? 'text-emerald-700' : 'text-rose-600'
                           }`}
                         >
                           {Number(selectedBarangStockInfo?.totalStok ?? 0).toLocaleString('id-ID')} {selectedBarangObj.satuan?.name || 'Kg'}
                         </span>
                         {(selectedBarangStockInfo?.totalStok ?? 0) <= 0 && (
-                          <span className="text-[10px] font-semibold text-rose-500 bg-rose-50 px-1.5 py-0.5 rounded">
+                          <span className="text-[10px] font-semibold text-rose-600 bg-rose-50 px-1.5 py-0.5 rounded">
                             Stok Habis
                           </span>
                         )}
                       </div>
-                      <div className="flex items-center space-x-3 text-[11px] text-slate-500">
+                      <div className="flex flex-wrap items-center gap-3 text-[11px] text-slate-500">
                         {formType === 'PENJUALAN' && Number(selectedBarangStockInfo?.lastHargaJual || 0) > 0 && (
                           <span>
-                            Jual Terakhir: <strong className="text-slate-700 font-mono">{formatRupiah(Number(selectedBarangStockInfo.lastHargaJual))}</strong>
+                            Jual Terakhir: <strong className="text-slate-700 font-mono tabular-nums">{formatRupiah(Number(selectedBarangStockInfo.lastHargaJual))}</strong>
                           </span>
                         )}
                         {formType === 'PEMBELIAN' && Number(selectedBarangStockInfo?.lastHargaBeli || 0) > 0 && (
                           <span>
-                            Beli Terakhir: <strong className="text-slate-700 font-mono">{formatRupiah(Number(selectedBarangStockInfo.lastHargaBeli))}</strong>
+                            Beli Terakhir: <strong className="text-slate-700 font-mono tabular-nums">{formatRupiah(Number(selectedBarangStockInfo.lastHargaBeli))}</strong>
                           </span>
                         )}
                         {Number(selectedBarangStockInfo?.hpp || 0) > 0 && (
                           <span>
-                            HPP: <strong className="text-slate-600 font-mono">{formatRupiah(Number(selectedBarangStockInfo.hpp))}</strong>
+                            HPP: <strong className="text-slate-600 font-mono tabular-nums">{formatRupiah(Number(selectedBarangStockInfo.hpp))}</strong>
                           </span>
                         )}
                       </div>
@@ -2767,29 +2972,34 @@ export const CommodityTransactionPage: React.FC<CommodityConfig> = ({
                   )}
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-600 mb-1">Volume / Kuantitas</label>
+                    <div className="min-w-0">
+                      <label htmlFor="add-tx-qty" className="block text-xs font-semibold text-slate-600 mb-1">Volume / Kuantitas</label>
                       <input
+                        id="add-tx-qty"
                         type="number"
                         step="any"
                         min="0"
                         value={formQty || ''}
-                        onChange={(e) => setFormQty(Number(e.target.value))}
-                        className="w-full border border-slate-200 rounded-xl p-2 text-xs font-mono font-bold bg-white"
+                        onChange={(e) => {
+                          const val = e.target.value === '' ? 0 : Number(e.target.value);
+                          if (Number.isFinite(val)) setFormQty(val);
+                        }}
+                        className="w-full border border-slate-200 rounded-xl p-2 text-xs font-mono tabular-nums font-bold bg-white"
                       />
                     </div>
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-600 mb-1">
+                    <div className="min-w-0">
+                      <label htmlFor="add-tx-harga" className="block text-xs font-semibold text-slate-600 mb-1 tabular-nums">
                         Harga Satuan ({formatRupiah(formHarga)})
                       </label>
                       <CurrencyInput
+                        id="add-tx-harga"
                         value={formHarga}
                         onChange={(val) => {
                           setFormHarga(val);
                         }}
                         allowDecimal={true}
                         placeholder="Contoh: Rp 20.000 atau Rp 12.350,5"
-                        className="w-full border border-slate-200 rounded-xl p-2 text-xs font-mono font-bold bg-white"
+                        className="w-full border border-slate-200 rounded-xl p-2 text-xs font-mono tabular-nums font-bold bg-white"
                       />
                     </div>
                   </div>
@@ -2798,7 +3008,7 @@ export const CommodityTransactionPage: React.FC<CommodityConfig> = ({
                     <button
                       type="button"
                       onClick={handleAddToCart}
-                      className="px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs rounded-xl shadow-sm transition-all"
+                      className="px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs rounded-xl shadow-xs transition-colors cursor-pointer"
                     >
                       + Tambah Item ke Daftar Transaksi
                     </button>
@@ -2807,61 +3017,65 @@ export const CommodityTransactionPage: React.FC<CommodityConfig> = ({
                   {/* Cart Table */}
                   {cartItems.length > 0 && (
                     <div className="mt-3 border border-slate-200 rounded-xl overflow-hidden bg-white">
-                      <table className="w-full text-xs text-left">
-                        <thead className="bg-slate-100 font-bold text-slate-600">
-                          <tr>
-                            <th className="p-2">Produk</th>
-                            <th className="p-2 text-right">Qty</th>
-                            <th className="p-2 text-right">Harga (Rp)</th>
-                            <th className="p-2 text-right">Subtotal</th>
-                            <th className="p-2 text-center w-10">Aksi</th>
-                          </tr>
-                        </thead>
-                        <tbody className="divide-y divide-slate-100 font-mono">
-                          {cartItems.map((item) => (
-                            <tr key={item.id} className="hover:bg-slate-50">
-                              <td className="p-2 font-bold font-sans text-slate-800">{item.barangName}</td>
-                              <td className="p-2 text-right">{item.qty} {item.satuan}</td>
-                              <td className="p-2 text-right">{formatRupiah(item.hargaSatuan)}</td>
-                              <td className="p-2 text-right font-bold text-emerald-700">
-                                {formatRupiah(item.subtotal)}
-                              </td>
-                              <td className="p-2 text-center">
-                                <button
-                                  type="button"
-                                  onClick={() => handleRemoveFromCart(item.id)}
-                                  className="text-rose-500 hover:text-rose-700"
-                                >
-                                  <Trash2 className="w-3.5 h-3.5" />
-                                </button>
-                              </td>
+                      <div className="overflow-x-auto">
+                        <table className="w-full text-xs text-left">
+                          <thead className="bg-slate-100 font-bold text-slate-600">
+                            <tr>
+                              <th className="p-2">Produk</th>
+                              <th className="p-2 text-right">Qty</th>
+                              <th className="p-2 text-right">Harga (Rp)</th>
+                              <th className="p-2 text-right">Subtotal</th>
+                              <th className="p-2 text-center w-10">Aksi</th>
                             </tr>
-                          ))}
-                        </tbody>
-                        <tfoot className="bg-slate-50 font-bold text-xs">
-                          <tr>
-                            <td colSpan={3} className="p-2 text-right uppercase">
-                              Total Kuantitas: {cartItems.reduce((s, it) => s + it.qty, 0)}
-                            </td>
-                            <td className="p-2 text-right text-emerald-700">
-                              {formatRupiah(cartItems.reduce((s, it) => s + it.subtotal, 0))}
-                            </td>
-                            <td></td>
-                          </tr>
-                        </tfoot>
-                      </table>
+                          </thead>
+                          <tbody className="divide-y divide-slate-100 font-mono">
+                            {cartItems.map((item) => (
+                              <tr key={item.id} className="hover:bg-slate-50">
+                                <td className="p-2 font-bold font-sans text-slate-800">{item.barangName}</td>
+                                <td className="p-2 text-right tabular-nums whitespace-nowrap">{item.qty} {item.satuan}</td>
+                                <td className="p-2 text-right tabular-nums whitespace-nowrap">{formatRupiah(item.hargaSatuan)}</td>
+                                <td className="p-2 text-right font-bold text-emerald-700 tabular-nums whitespace-nowrap">
+                                  {formatRupiah(item.subtotal)}
+                                </td>
+                                <td className="p-2 text-center">
+                                  <button
+                                    type="button"
+                                    aria-label={`Hapus ${item.barangName} dari daftar`}
+                                    title="Hapus barang"
+                                    onClick={() => handleRemoveFromCart(item.id)}
+                                    className="text-rose-500 hover:text-rose-700 p-1 rounded hover:bg-rose-50 cursor-pointer"
+                                  >
+                                    <Trash2 aria-hidden="true" className="w-3.5 h-3.5" />
+                                  </button>
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                          <tfoot className="bg-slate-50 font-bold text-xs">
+                            <tr>
+                              <td colSpan={3} className="p-2 text-right uppercase tabular-nums">
+                                Total Kuantitas: {cartItems.reduce((s, it) => s + it.qty, 0)}
+                              </td>
+                              <td className="p-2 text-right text-emerald-700 font-mono tabular-nums whitespace-nowrap">
+                                {formatRupiah(cartItems.reduce((s, it) => s + it.subtotal, 0))}
+                              </td>
+                              <td></td>
+                            </tr>
+                          </tfoot>
+                        </table>
+                      </div>
                     </div>
                   )}
                 </div>
               </>
             )}
 
-              <div className="bg-slate-100 p-3.5 rounded-xl flex items-center justify-between">
-                <div>
+              <div className="bg-slate-100 p-3.5 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="min-w-0">
                   <span className="text-[11px] font-bold text-slate-500 uppercase">
                     Total Keseluruhan Transaksi
                   </span>
-                  <p className="text-xl font-black font-mono text-emerald-700">
+                  <p className="text-xl font-black font-mono tabular-nums text-emerald-700">
                     {formatRupiah(
                       formType.startsWith('RETUR')
                         ? returItems.reduce((acc, curr) => acc + (curr.returQty || 0) * curr.hargaSatuan, 0)
@@ -2871,18 +3085,18 @@ export const CommodityTransactionPage: React.FC<CommodityConfig> = ({
                     )}
                   </p>
                 </div>
-                <div className="flex space-x-2">
+                <div className="flex items-center justify-end gap-2 shrink-0">
                   <button
                     type="button"
                     onClick={() => setIsAddModalOpen(false)}
-                    className="px-4 py-2 bg-slate-200 text-slate-700 rounded-xl text-xs font-bold hover:bg-slate-300"
+                    className="px-4 py-2 bg-slate-200 text-slate-700 rounded-xl text-xs font-bold hover:bg-slate-300 transition-colors cursor-pointer"
                   >
                     Batal
                   </button>
                   <button
                     type="submit"
                     disabled={createTxMutation.isPending}
-                    className="px-5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold shadow-md transition-all disabled:opacity-50"
+                    className="px-5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold shadow-sm transition-colors disabled:opacity-50 cursor-pointer disabled:cursor-not-allowed"
                   >
                     {createTxMutation.isPending ? 'Menyimpan...' : formType.startsWith('RETUR') ? 'Simpan Retur' : 'Simpan Transaksi'}
                   </button>
@@ -2895,22 +3109,24 @@ export const CommodityTransactionPage: React.FC<CommodityConfig> = ({
 
       {/* ================= MODAL DETAIL TRANSAKSI ================= */}
       {detailModalTx && (
-        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-lg p-6 space-y-4 animate-in fade-in duration-150">
-            <div className="flex items-center justify-between border-b pb-3">
-              <div>
-                <h3 className="text-base font-bold text-slate-900 font-mono">
+        <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-lg p-6 space-y-4">
+            <div className="flex items-center justify-between border-b pb-3 gap-3">
+              <div className="min-w-0">
+                <h3 className="text-base font-bold text-slate-900 font-mono truncate">
                   {detailModalTx.invoice}
                 </h3>
-                <p className="text-xs text-slate-400">
-                  {detailModalTx.tanggal?.slice(0, 10)} • {detailModalTx.type}
+                <p className="text-xs text-slate-400 tabular-nums">
+                  {detailModalTx.tanggal?.slice(0, 10)} &bull; {detailModalTx.type}
                 </p>
               </div>
               <button
+                type="button"
+                aria-label="Tutup modal detail transaksi"
                 onClick={() => setDetailModalTx(null)}
-                className="p-1 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100"
+                className="p-1 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100 cursor-pointer shrink-0"
               >
-                <X className="w-5 h-5" />
+                <X aria-hidden="true" className="w-5 h-5" />
               </button>
             </div>
 
@@ -2927,7 +3143,7 @@ export const CommodityTransactionPage: React.FC<CommodityConfig> = ({
               </p>
             </div>
 
-            <div className="border border-slate-200 rounded-xl overflow-hidden max-h-56 overflow-y-auto">
+            <div className="border border-slate-200 rounded-xl overflow-auto max-h-56">
               <table className="w-full text-xs text-left">
                 <thead className="bg-slate-100 text-slate-600 font-bold">
                   <tr>
@@ -2941,26 +3157,27 @@ export const CommodityTransactionPage: React.FC<CommodityConfig> = ({
                   {detailModalTx.details?.map((d: any, idx: number) => (
                     <tr key={idx}>
                       <td className="p-2 font-sans font-bold text-slate-800">{d.barang?.name || 'Produk'}</td>
-                      <td className="p-2 text-right">{formatNumber(d.qty)} {d.barang?.satuan?.name || 'Kg'}</td>
-                      <td className="p-2 text-right">{formatRupiah(d.hargaSatuan)}</td>
-                      <td className="p-2 text-right font-bold text-emerald-700">{formatRupiah(d.subtotal)}</td>
+                      <td className="p-2 text-right tabular-nums whitespace-nowrap">{formatNumber(d.qty)} {d.barang?.satuan?.name || 'Kg'}</td>
+                      <td className="p-2 text-right tabular-nums whitespace-nowrap">{formatRupiah(d.hargaSatuan)}</td>
+                      <td className="p-2 text-right font-bold text-emerald-700 tabular-nums whitespace-nowrap">{formatRupiah(d.subtotal)}</td>
                     </tr>
                   ))}
                 </tbody>
               </table>
             </div>
 
-            <div className="flex justify-between items-center pt-2">
+            <div className="flex justify-between items-center pt-2 gap-2">
               <span className="text-xs font-bold text-slate-600">Total Transaksi:</span>
-              <span className="text-base font-extrabold font-mono text-emerald-700">
+              <span className="text-base font-extrabold font-mono tabular-nums text-emerald-700">
                 {formatRupiah(detailModalTx.total)}
               </span>
             </div>
 
             <div className="flex justify-end pt-2">
               <button
+                type="button"
                 onClick={() => setDetailModalTx(null)}
-                className="px-4 py-2 bg-slate-900 text-white rounded-xl text-xs font-bold"
+                className="px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-bold transition-colors cursor-pointer"
               >
                 Tutup
               </button>
@@ -2974,19 +3191,19 @@ export const CommodityTransactionPage: React.FC<CommodityConfig> = ({
         const editSubtotal = editCartItems.reduce((acc, it) => acc + (it.qty * it.hargaSatuan), 0);
         const editTotal = Math.max(0, editSubtotal - editDiskon);
         return (
-          <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
-            <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-4xl max-h-[90vh] flex flex-col overflow-hidden animate-in fade-in zoom-in-95 duration-200">
+          <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
+            <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-4xl max-h-[90vh] flex flex-col overflow-hidden">
               {/* Header */}
-              <div className="flex items-center justify-between p-5 border-b border-slate-100 bg-slate-50/70">
-                <div className="flex items-center space-x-3">
-                  <div className="p-2.5 bg-blue-100 text-blue-700 rounded-xl">
-                    <Edit3 className="w-5 h-5" />
+              <div className="flex items-center justify-between p-5 border-b border-slate-100 bg-slate-50/70 gap-3">
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="p-2.5 bg-blue-100 text-blue-700 rounded-xl shrink-0">
+                    <Edit3 aria-hidden="true" className="w-5 h-5" />
                   </div>
-                  <div>
-                    <h3 className="text-base font-extrabold text-slate-800">
+                  <div className="min-w-0">
+                    <h3 className="text-base font-extrabold text-slate-800 truncate">
                       Edit Transaksi: {editModalTx.invoice}
                     </h3>
-                    <div className="flex items-center gap-2 mt-0.5">
+                    <div className="flex flex-wrap items-center gap-2 mt-0.5">
                       <span className="text-xs text-slate-500 font-mono">
                         Metode: {editModalTx.paymentMethod || 'KREDIT_BON'}
                       </span>
@@ -2998,29 +3215,42 @@ export const CommodityTransactionPage: React.FC<CommodityConfig> = ({
                 </div>
                 <button
                   type="button"
+                  aria-label="Tutup modal edit transaksi"
                   onClick={() => setEditModalTx(null)}
-                  className="p-2 text-slate-400 hover:text-slate-600 rounded-xl hover:bg-slate-200 transition-colors"
+                  className="p-2 text-slate-400 hover:text-slate-600 rounded-xl hover:bg-slate-200 transition-colors cursor-pointer shrink-0"
                 >
-                  <X className="w-5 h-5" />
+                  <X aria-hidden="true" className="w-5 h-5" />
                 </button>
               </div>
 
               {/* Body Form */}
-              <form onSubmit={handleSubmitEdit} className="p-6 space-y-4 overflow-y-auto flex-1">
+              <form onSubmit={handleSubmitEdit} className="p-5 sm:p-6 space-y-4 overflow-y-auto flex-1">
+                {isClientsError && (
+                  <QueryErrorAlert
+                    title="Gagal memuat daftar mitra"
+                    error={clientsError}
+                    onRetry={() => void refetchClients()}
+                  />
+                )}
+                {isBarangsError && (
+                  <QueryErrorAlert
+                    title="Gagal memuat daftar barang"
+                    error={barangsError}
+                    onRetry={() => void refetchBarangs()}
+                  />
+                )}
                 {editError && (
-                  <div className="p-3 bg-rose-50 border border-rose-200 rounded-xl text-rose-800 text-xs flex items-center space-x-2">
-                    <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
-                    <span>{editError}</span>
-                  </div>
+                  <QueryErrorAlert title="Perubahan transaksi belum tersimpan" error={editError} />
                 )}
 
                 {/* Baris 1: Tanggal & Klien */}
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  <div>
-                    <label className="block text-xs font-bold text-slate-600 uppercase mb-1">
+                  <div className="min-w-0">
+                    <label htmlFor="edit-tx-tanggal" className="block text-xs font-bold text-slate-600 uppercase mb-1">
                       Tanggal Transaksi
                     </label>
                     <input
+                      id="edit-tx-tanggal"
                       type="date"
                       value={editTanggal}
                       onChange={(e) => setEditTanggal(e.target.value)}
@@ -3029,7 +3259,7 @@ export const CommodityTransactionPage: React.FC<CommodityConfig> = ({
                     />
                   </div>
 
-                  <div>
+                  <div className="min-w-0">
                     <SearchableClientSelect
                       clients={
                         editModalTx?.type === 'PEMBELIAN'
@@ -3065,17 +3295,18 @@ export const CommodityTransactionPage: React.FC<CommodityConfig> = ({
                           ? 'Pedagang / Pembeli (Hanya Pedagang)'
                           : 'Pelanggan / Mitra (Peternak, Karyawan, Truk)'
                       }
-                      placeholder="🔍 Cari nama mitra..."
+                      placeholder="Cari nama mitra..."
                     />
                   </div>
                 </div>
 
                 {/* Baris 2: Catatan Transaksi */}
                 <div>
-                  <label className="block text-xs font-bold text-slate-600 uppercase mb-1">
+                  <label htmlFor="edit-tx-keterangan" className="block text-xs font-bold text-slate-600 uppercase mb-1">
                     Catatan / Keterangan Transaksi
                   </label>
                   <input
+                    id="edit-tx-keterangan"
                     type="text"
                     value={editKeterangan}
                     onChange={(e) => setEditKeterangan(e.target.value)}
@@ -3086,13 +3317,13 @@ export const CommodityTransactionPage: React.FC<CommodityConfig> = ({
 
                 {/* Baris 3: Daftar Barang yang Dibeli / Dijual */}
                 <div className="p-4 bg-slate-50 rounded-xl border border-slate-200 space-y-3">
-                  <div className="flex items-center justify-between">
-                    <p className="text-xs font-extrabold text-slate-700 uppercase flex items-center gap-1.5">
-                      <ShoppingCart className="w-4 h-4 text-blue-600" />
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p className="text-xs font-extrabold text-slate-700 uppercase flex items-center gap-1.5 tabular-nums">
+                      <ShoppingCart aria-hidden="true" className="w-4 h-4 text-blue-600 shrink-0" />
                       <span>Daftar Barang Transaksi ({editCartItems.length} Produk)</span>
                     </p>
                     <span className="text-[11px] text-slate-500 font-medium">
-                      Kuantitas & Harga dapat langsung diedit pada tabel
+                      Kuantitas &amp; harga dapat langsung diedit pada tabel
                     </span>
                   </div>
 
@@ -3102,37 +3333,42 @@ export const CommodityTransactionPage: React.FC<CommodityConfig> = ({
                       + Tambah Produk Tambahan ke Transaksi
                     </p>
                     <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-end">
-                      <div className="sm:col-span-5">
+                      <div className="sm:col-span-5 min-w-0">
                         <SearchableBarangSelect
                           barangs={allBarangs || []}
                           value={editSelectedBarangId}
                           onChange={(bId) => handleEditBarangSelect(bId)}
                           stockItems={stockItems}
                           label="Pilih Produk"
-                          placeholder="🔍 Pilih produk..."
+                          placeholder="Pilih produk..."
                         />
                       </div>
-                      <div className="sm:col-span-3">
-                        <label className="block text-[11px] font-semibold text-slate-600 mb-1">Volume / Qty</label>
+                      <div className="sm:col-span-3 min-w-0">
+                        <label htmlFor="edit-tx-add-qty" className="block text-[11px] font-semibold text-slate-600 mb-1">Volume / Qty</label>
                         <input
+                          id="edit-tx-add-qty"
                           type="number"
                           step="any"
                           min="0.01"
                           value={editFormQty || ''}
-                          onChange={(e) => setEditFormQty(Number(e.target.value))}
-                          className="w-full border border-slate-200 rounded-xl p-2 text-xs font-mono font-bold bg-white"
+                          onChange={(e) => {
+                            const val = e.target.value === '' ? 0 : Number(e.target.value);
+                            if (Number.isFinite(val)) setEditFormQty(val);
+                          }}
+                          className="w-full border border-slate-200 rounded-xl p-2 text-xs font-mono tabular-nums font-bold bg-white"
                         />
                       </div>
-                      <div className="sm:col-span-3">
-                        <label className="block text-[11px] font-semibold text-slate-600 mb-1">Harga Satuan</label>
+                      <div className="sm:col-span-3 min-w-0">
+                        <label htmlFor="edit-tx-add-harga" className="block text-[11px] font-semibold text-slate-600 mb-1">Harga Satuan</label>
                         <CurrencyInput
+                          id="edit-tx-add-harga"
                           value={editFormHarga}
                           onChange={(val) => {
                             setEditFormHarga(val);
                           }}
                           allowDecimal={true}
                           placeholder="Contoh: Rp 20.000 atau Rp 12.350,5"
-                          className="w-full border border-slate-200 rounded-xl p-2 text-xs font-mono font-bold bg-white"
+                          className="w-full border border-slate-200 rounded-xl p-2 text-xs font-mono tabular-nums font-bold bg-white"
                         />
                       </div>
                       <div className="sm:col-span-1">
@@ -3140,7 +3376,9 @@ export const CommodityTransactionPage: React.FC<CommodityConfig> = ({
                           type="button"
                           onClick={handleEditAddCartItem}
                           disabled={!editSelectedBarangId || editFormQty <= 0}
-                          className="w-full py-2 bg-blue-600 hover:bg-blue-700 disabled:opacity-40 text-white font-bold text-xs rounded-xl shadow-sm transition-all"
+                          aria-label="Tambah produk ke daftar transaksi"
+                          title="Tambah produk ke daftar"
+                          className="w-full py-2 bg-blue-600 hover:bg-blue-700 disabled:opacity-40 text-white font-bold text-xs rounded-xl shadow-xs transition-colors cursor-pointer disabled:cursor-not-allowed"
                         >
                           +
                         </button>
@@ -3149,35 +3387,35 @@ export const CommodityTransactionPage: React.FC<CommodityConfig> = ({
 
                     {editSelectedBarangObj && (
                       <div className="flex flex-wrap items-center justify-between px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs gap-2">
-                        <div className="flex items-center space-x-2">
+                        <div className="flex items-center gap-2">
                           <span className="text-slate-500 font-medium">Sisa Stok Fisik:</span>
                           <span
-                            className={`font-mono font-bold ${
+                            className={`font-mono tabular-nums font-bold ${
                               (editSelectedBarangStockInfo?.totalStok ?? 0) > 0 ? 'text-emerald-700' : 'text-rose-600'
                             }`}
                           >
                             {Number(editSelectedBarangStockInfo?.totalStok ?? 0).toLocaleString('id-ID')} {editSelectedBarangObj.satuan?.name || 'Kg'}
                           </span>
                           {(editSelectedBarangStockInfo?.totalStok ?? 0) <= 0 && (
-                            <span className="text-[10px] font-semibold text-rose-500 bg-rose-50 px-1.5 py-0.5 rounded">
+                            <span className="text-[10px] font-semibold text-rose-600 bg-rose-50 px-1.5 py-0.5 rounded">
                               Stok Habis
                             </span>
                           )}
                         </div>
-                        <div className="flex items-center space-x-3 text-[11px] text-slate-500">
+                        <div className="flex flex-wrap items-center gap-3 text-[11px] text-slate-500">
                           {Number(editSelectedBarangStockInfo?.lastHargaJual || 0) > 0 && (
                             <span>
-                              Jual Terakhir: <strong className="text-slate-700 font-mono">{formatRupiah(Number(editSelectedBarangStockInfo.lastHargaJual))}</strong>
+                              Jual Terakhir: <strong className="text-slate-700 font-mono tabular-nums">{formatRupiah(Number(editSelectedBarangStockInfo.lastHargaJual))}</strong>
                             </span>
                           )}
                           {Number(editSelectedBarangStockInfo?.lastHargaBeli || 0) > 0 && (
                             <span>
-                              Beli Terakhir: <strong className="text-slate-700 font-mono">{formatRupiah(Number(editSelectedBarangStockInfo.lastHargaBeli))}</strong>
+                              Beli Terakhir: <strong className="text-slate-700 font-mono tabular-nums">{formatRupiah(Number(editSelectedBarangStockInfo.lastHargaBeli))}</strong>
                             </span>
                           )}
                           {Number(editSelectedBarangStockInfo?.hpp || 0) > 0 && (
                             <span>
-                              HPP: <strong className="text-slate-600 font-mono">{formatRupiah(Number(editSelectedBarangStockInfo.hpp))}</strong>
+                              HPP: <strong className="text-slate-600 font-mono tabular-nums">{formatRupiah(Number(editSelectedBarangStockInfo.hpp))}</strong>
                             </span>
                           )}
                         </div>
@@ -3187,86 +3425,91 @@ export const CommodityTransactionPage: React.FC<CommodityConfig> = ({
 
                   {/* Tabel Barang yang Bisa Diedit */}
                   <div className="border border-slate-200 rounded-xl overflow-hidden bg-white">
-                    <table className="w-full text-xs text-left">
-                      <thead className="bg-slate-100 font-bold text-slate-600">
-                        <tr>
-                          <th className="p-2.5">Produk</th>
-                          <th className="p-2.5 text-right w-36">Kuantitas</th>
-                          <th className="p-2.5 text-right w-44">Harga Satuan (Rp)</th>
-                          <th className="p-2.5 text-right w-36">Subtotal</th>
-                          <th className="p-2.5 text-center w-12">Aksi</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-slate-100">
-                        {editCartItems.map((it, idx) => (
-                          <tr key={it.id || idx} className="hover:bg-slate-50/50">
-                            <td className="p-2.5 font-bold text-slate-800">
-                              <div>{it.barangName}</div>
-                              <span className="text-[10px] text-slate-400 font-mono">Satuan: {it.satuan}</span>
-                            </td>
-                            <td className="p-2.5 text-right">
-                              <input
-                                type="number"
-                                step="any"
-                                min="0.01"
-                                value={it.qty}
-                                onChange={(e) => handleEditItemQtyChange(idx, Number(e.target.value))}
-                                className="w-28 border border-slate-300 rounded-lg p-1.5 text-right font-mono font-bold text-slate-800 bg-slate-50/50 focus:bg-white focus:ring-2 focus:ring-blue-500"
-                                required
-                              />
-                            </td>
-                            <td className="p-2.5 text-right">
-                              <CurrencyInput
-                                value={it.hargaSatuan}
-                                onChange={(val) => handleEditItemHargaChange(idx, val)}
-                                allowDecimal={true}
-                                placeholder="0"
-                                className="w-36 border border-slate-300 rounded-lg p-1.5 text-right font-mono font-bold text-slate-800 bg-slate-50/50 focus:bg-white focus:ring-2 focus:ring-blue-500"
-                              />
-                            </td>
-                            <td className="p-2.5 text-right font-mono font-bold text-blue-700">
-                              {formatRupiah(it.subtotal)}
-                            </td>
-                            <td className="p-2.5 text-center">
-                              <button
-                                type="button"
-                                onClick={() => handleEditRemoveItem(idx)}
-                                disabled={editCartItems.length <= 1}
-                                title={editCartItems.length <= 1 ? 'Minimal harus 1 barang' : 'Hapus barang ini'}
-                                className="p-1 text-slate-400 hover:text-rose-600 disabled:opacity-30 rounded transition-colors"
-                              >
-                                <Trash2 className="w-4 h-4" />
-                              </button>
-                            </td>
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-xs text-left">
+                        <thead className="bg-slate-100 font-bold text-slate-600">
+                          <tr>
+                            <th className="p-2.5">Produk</th>
+                            <th className="p-2.5 text-right w-36">Kuantitas</th>
+                            <th className="p-2.5 text-right w-44">Harga Satuan (Rp)</th>
+                            <th className="p-2.5 text-right w-36">Subtotal</th>
+                            <th className="p-2.5 text-center w-12">Aksi</th>
                           </tr>
-                        ))}
-                      </tbody>
-                    </table>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100">
+                          {editCartItems.map((it, idx) => (
+                            <tr key={it.id || idx} className="hover:bg-slate-50/50">
+                              <td className="p-2.5 font-bold text-slate-800">
+                                <div>{it.barangName}</div>
+                                <span className="text-[10px] text-slate-400 font-mono">Satuan: {it.satuan}</span>
+                              </td>
+                              <td className="p-2.5 text-right">
+                                <input
+                                  type="number"
+                                  aria-label={`Kuantitas ${it.barangName}`}
+                                  step="any"
+                                  min="0.01"
+                                  value={it.qty}
+                                  onChange={(e) => handleEditItemQtyChange(idx, Number(e.target.value))}
+                                  className="w-28 border border-slate-300 rounded-lg p-1.5 text-right font-mono tabular-nums font-bold text-slate-800 bg-slate-50/50 focus:bg-white focus:ring-2 focus:ring-blue-500"
+                                  required
+                                />
+                              </td>
+                              <td className="p-2.5 text-right">
+                                <CurrencyInput
+                                  value={it.hargaSatuan}
+                                  onChange={(val) => handleEditItemHargaChange(idx, val)}
+                                  allowDecimal={true}
+                                  placeholder="0"
+                                  className="w-36 border border-slate-300 rounded-lg p-1.5 text-right font-mono tabular-nums font-bold text-slate-800 bg-slate-50/50 focus:bg-white focus:ring-2 focus:ring-blue-500"
+                                />
+                              </td>
+                              <td className="p-2.5 text-right font-mono tabular-nums font-bold text-blue-700 whitespace-nowrap">
+                                {formatRupiah(it.subtotal)}
+                              </td>
+                              <td className="p-2.5 text-center">
+                                <button
+                                  type="button"
+                                  onClick={() => handleEditRemoveItem(idx)}
+                                  disabled={editCartItems.length <= 1}
+                                  aria-label={`Hapus ${it.barangName}`}
+                                  title={editCartItems.length <= 1 ? 'Minimal harus 1 barang' : 'Hapus barang ini'}
+                                  className="p-1 text-slate-400 hover:text-rose-600 disabled:opacity-30 rounded transition-colors cursor-pointer disabled:cursor-not-allowed"
+                                >
+                                  <Trash2 aria-hidden="true" className="w-4 h-4" />
+                                </button>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
                   </div>
 
                   {/* Subtotal, Diskon & Total Akhir */}
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between p-3 bg-blue-50/50 rounded-xl border border-blue-100 gap-2">
-                    <div className="text-[11px] text-slate-600 flex items-center gap-1.5">
-                      <Info className="w-4 h-4 text-blue-600 shrink-0" />
+                    <div className="text-[11px] text-slate-600 flex items-center gap-1.5 min-w-0">
+                      <Info aria-hidden="true" className="w-4 h-4 text-blue-600 shrink-0" />
                       <span>
-                        Stok batch, saldo hutang/piutang mitra, dan jurnal umum akan otomatis disesuaikan dengan nilai terbaru.
+                        Stok batch, saldo hutang/piutang mitra, dan jurnal umum akan dihitung ulang sesuai perubahan nilai ini.
                       </span>
                     </div>
-                    <div className="text-right space-y-1">
-                      <div className="text-xs text-slate-500">
-                        Subtotal: <strong className="font-mono text-slate-800">{formatRupiah(editSubtotal)}</strong>
+                    <div className="text-right space-y-1 shrink-0">
+                      <div className="text-xs text-slate-500 tabular-nums">
+                        Subtotal: <strong className="font-mono tabular-nums text-slate-800">{formatRupiah(editSubtotal)}</strong>
                       </div>
                       <div className="flex items-center justify-end gap-2 text-xs">
-                        <span className="text-slate-500">Diskon (Rp):</span>
+                        <label htmlFor="edit-tx-diskon" className="text-slate-500">Diskon (Rp):</label>
                         <CurrencyInput
+                          id="edit-tx-diskon"
                           value={editDiskon}
                           onChange={(val) => setEditDiskon(val)}
                           allowDecimal={true}
                           placeholder="0"
-                          className="w-28 border border-slate-200 rounded-lg p-1 text-right font-mono text-xs bg-white"
+                          className="w-28 border border-slate-200 rounded-lg p-1 text-right font-mono tabular-nums text-xs bg-white"
                         />
                       </div>
-                      <div className="text-sm font-extrabold text-blue-700">
+                      <div className="text-sm font-extrabold text-blue-700 font-mono tabular-nums">
                         Total Akhir: {formatRupiah(editTotal)}
                       </div>
                     </div>
@@ -3274,23 +3517,23 @@ export const CommodityTransactionPage: React.FC<CommodityConfig> = ({
                 </div>
 
                 {/* Modal Actions */}
-                <div className="flex justify-end space-x-2 pt-2 border-t border-slate-100">
+                <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
                   <button
                     type="button"
                     onClick={() => setEditModalTx(null)}
-                    className="px-4 py-2.5 bg-slate-200 hover:bg-slate-300 rounded-xl text-xs font-bold text-slate-700 transition-colors"
+                    className="px-4 py-2.5 bg-slate-200 hover:bg-slate-300 rounded-xl text-xs font-bold text-slate-700 transition-colors cursor-pointer"
                   >
                     Batal
                   </button>
                   <button
                     type="submit"
                     disabled={updateTxMutation.isPending}
-                    className="px-5 py-2.5 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white rounded-xl text-xs font-bold shadow-md transition-all flex items-center gap-2"
+                    className="px-5 py-2.5 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white rounded-xl text-xs font-bold shadow-sm transition-colors flex items-center gap-2 cursor-pointer disabled:cursor-not-allowed"
                   >
                     {updateTxMutation.isPending ? (
                       <>
-                        <Loader2 className="w-4 h-4 animate-spin" />
-                        <span>Menyimpan & Menyesuaikan...</span>
+                        <Loader2 aria-hidden="true" className="w-4 h-4 animate-spin shrink-0" />
+                        <span>Menyimpan &amp; Menyesuaikan...</span>
                       </>
                     ) : (
                       <span>Simpan Perubahan Transaksi</span>
@@ -3305,28 +3548,39 @@ export const CommodityTransactionPage: React.FC<CommodityConfig> = ({
 
       {/* ================= MODAL DELETE CONFIRMATION ================= */}
       {deleteModalTx && (
-        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
           <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-md p-6 space-y-4">
-            <div className="flex items-center space-x-3 text-rose-600">
-              <AlertTriangle className="w-6 h-6" />
+            <div className="flex items-center gap-3 text-rose-600">
+              <AlertTriangle aria-hidden="true" className="w-6 h-6 shrink-0" />
               <h3 className="text-base font-bold text-slate-900">Konfirmasi Hapus Transaksi</h3>
             </div>
             <p className="text-xs text-slate-600 leading-relaxed">
-              Apakah Anda yakin ingin menghapus transaksi <strong className="font-mono text-slate-900">{deleteModalTx.invoice}</strong> senilai {formatRupiah(deleteModalTx.total)}? Seluruh mutasi stok dan jurnal terkait akan dibatalkan.
+              Apakah Anda yakin ingin menghapus transaksi <strong className="font-mono text-slate-900">{deleteModalTx.invoice}</strong> senilai{' '}
+              <span className="font-mono tabular-nums font-semibold text-slate-900">{formatRupiah(deleteModalTx.total)}</span>? Seluruh mutasi stok dan jurnal terkait akan dibatalkan.
             </p>
-            <div className="flex justify-end space-x-2 pt-2">
+            {deleteError && (
+              <QueryErrorAlert title="Gagal menghapus transaksi" error={deleteError} />
+            )}
+            <div className="flex justify-end gap-2 pt-2">
               <button
                 type="button"
-                onClick={() => setDeleteModalTx(null)}
-                className="px-4 py-2 bg-slate-200 rounded-xl text-xs font-bold text-slate-700"
+                onClick={() => {
+                  setDeleteError(null);
+                  deleteTxMutation.reset();
+                  setDeleteModalTx(null);
+                }}
+                className="px-4 py-2 bg-slate-200 hover:bg-slate-300 rounded-xl text-xs font-bold text-slate-700 transition-colors cursor-pointer"
               >
                 Batal
               </button>
               <button
                 type="button"
-                onClick={() => deleteTxMutation.mutate(Number(deleteModalTx.id))}
+                onClick={() => {
+                  setDeleteError(null);
+                  deleteTxMutation.mutate(Number(deleteModalTx.id));
+                }}
                 disabled={deleteTxMutation.isPending}
-                className="px-4 py-2 bg-rose-600 hover:bg-rose-700 text-white rounded-xl text-xs font-bold shadow-md"
+                className="px-4 py-2 bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white rounded-xl text-xs font-bold shadow-sm transition-colors cursor-pointer disabled:cursor-not-allowed"
               >
                 {deleteTxMutation.isPending ? 'Menghapus...' : 'Ya, Hapus'}
               </button>

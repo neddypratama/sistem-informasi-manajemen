@@ -169,7 +169,7 @@ let MigrationService = MigrationService_1 = class MigrationService {
                 dtTable = 'detail_transaksis';
                 this.logger.log(`📦 Terhubung ke database legacy eksternal: ${legacyConfig.database}`);
             }
-            catch (err) {
+            catch {
                 await destConn.end();
                 throw new BadRequestException('Data transaksi sistem lama tidak ditemukan. Silakan gunakan fitur Upload File SQL untuk mengunggah file database sistem lama terlebih dahulu.');
             }

@@ -5,8 +5,9 @@ import { SearchableSelect } from '../../components/SearchableSelect';
 import { CurrencyInput } from '../../components/CurrencyInput';
 import { ExportButtonGroup } from '../../components/ExportButtonGroup';
 import { Pagination } from '../../components/Pagination';
-import { exportToExcel, formatDateIndo } from '../../lib/export-utils';
+import { exportToExcel, formatDateIndo, formatRupiah } from '../../lib/export-utils';
 import { getTodayDateString, getCurrentMonthRange, getLastMonthRange } from '../../lib/date-utils';
+import { QueryErrorAlert } from '../../components/QueryErrorAlert';
 import { useAuthStore, hasPermission } from '../../stores/auth.store';
 import {
   Coins,
@@ -47,9 +48,11 @@ export const PendapatanLainPage: React.FC = () => {
   const [detailTx, setDetailTx] = useState<any | null>(null);
   const [editTx, setEditTx] = useState<any | null>(null);
   const [deleteTx, setDeleteTx] = useState<any | null>(null);
+  const [formError, setFormError] = useState<string | null>(null);
+  const [editError, setEditError] = useState<string | null>(null);
 
   // Form states (Add)
-  const [formTanggal, setFormTanggal] = useState(new Date().toISOString().slice(0, 10));
+  const [formTanggal, setFormTanggal] = useState(getTodayDateString());
   const [formKategoriId, setFormKategoriId] = useState('');
   const [formClientId, setFormClientId] = useState('');
   const [formKasBankKategoriId, setFormKasBankKategoriId] = useState<number>(64);
@@ -86,7 +89,13 @@ export const PendapatanLainPage: React.FC = () => {
   });
 
   // 2. Fetch Transaksi Pendapatan Lain (module = PENDAPATAN_LAIN)
-  const { data: txData, isLoading } = useQuery({
+  const {
+    data: txData,
+    isLoading,
+    isError,
+    error,
+    refetch,
+  } = useQuery({
     queryKey: ['transaksiPendapatanLain', search, startDate, endDate, selectedKategoriId, selectedStatus, page, limit],
     queryFn: async () => {
       let url = `/transaksi?module=PENDAPATAN_LAIN&limit=${limit}&page=${page}`;
@@ -108,6 +117,7 @@ export const PendapatanLainPage: React.FC = () => {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['transaksiPendapatanLain'] });
       queryClient.invalidateQueries({ queryKey: ['labaRugi'] });
+      setFormError(null);
       setIsAddOpen(false);
       setFormKategoriId('');
       setFormClientId('');
@@ -125,6 +135,7 @@ export const PendapatanLainPage: React.FC = () => {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['transaksiPendapatanLain'] });
       queryClient.invalidateQueries({ queryKey: ['labaRugi'] });
+      setEditError(null);
       setEditTx(null);
     },
   });
@@ -140,9 +151,26 @@ export const PendapatanLainPage: React.FC = () => {
     },
   });
 
+  const handleOpenAdd = () => {
+    setFormError(null);
+    createMutation.reset();
+    setIsAddOpen(true);
+  };
+
+  const handleCloseAdd = () => {
+    setFormError(null);
+    createMutation.reset();
+    setIsAddOpen(false);
+  };
+
   const handleSubmitAdd = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!formKategoriId || formNominal <= 0) return;
+    setFormError(null);
+    createMutation.reset();
+    if (!formKategoriId || formNominal <= 0) {
+      setFormError('Pilih Kategori Pendapatan dan masukkan nominal lebih dari 0.');
+      return;
+    }
     createMutation.mutate({
       tanggal: formTanggal,
       kategoriId: Number(formKategoriId),
@@ -155,6 +183,8 @@ export const PendapatanLainPage: React.FC = () => {
   };
 
   const handleOpenEdit = (tx: any) => {
+    setEditError(null);
+    updateMutation.reset();
     setEditTx(tx);
     setEditKeterangan(tx.keterangan || '');
     setEditTanggal(tx.tanggal ? tx.tanggal.slice(0, 10) : '');
@@ -169,8 +199,10 @@ export const PendapatanLainPage: React.FC = () => {
   const handleSubmitEdit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!editTx) return;
+    setEditError(null);
+    updateMutation.reset();
     if (editNominal <= 0) {
-      alert('Nominal pendapatan harus lebih dari 0.');
+      setEditError('Nominal pendapatan harus lebih dari 0.');
       return;
     }
     updateMutation.mutate({
@@ -185,14 +217,6 @@ export const PendapatanLainPage: React.FC = () => {
         paymentMethod: editPaymentMethod,
       },
     });
-  };
-
-  const formatRupiah = (val: number) => {
-    return new Intl.NumberFormat('id-ID', {
-      style: 'currency',
-      currency: 'IDR',
-      maximumFractionDigits: 0,
-    }).format(val || 0);
   };
 
   const rawItems = Array.isArray(txData)
@@ -267,9 +291,9 @@ export const PendapatanLainPage: React.FC = () => {
     <div className="space-y-6">
       {/* Top Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h2 className="text-2xl font-bold text-slate-800 tracking-tight flex items-center space-x-2">
-            <Coins className="w-7 h-7 text-emerald-600" />
+        <div className="min-w-0">
+          <h2 className="text-2xl font-bold text-slate-800 tracking-tight flex items-center gap-2">
+            <Coins aria-hidden="true" className="w-7 h-7 text-emerald-600 shrink-0" />
             <span>Pendapatan Lain-Lain (Non-Komoditas)</span>
           </h2>
           <p className="text-sm text-slate-500 mt-1">
@@ -277,64 +301,67 @@ export const PendapatanLainPage: React.FC = () => {
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          {canExport && <ExportButtonGroup onExportExcel={handleExportExcel} />}
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          {canExport && <ExportButtonGroup onExportExcel={handleExportExcel} disabled={isLoading || rawItems.length === 0} />}
           {canCreate && (
             <button
-              onClick={() => setIsAddOpen(true)}
-              className="inline-flex items-center space-x-2 px-4 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-sm font-bold shadow-md shadow-emerald-500/20 transition-all cursor-pointer self-start sm:self-auto"
+              type="button"
+              onClick={handleOpenAdd}
+              className="inline-flex items-center space-x-2 px-4 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-sm font-bold shadow-sm transition-colors cursor-pointer self-start sm:self-auto"
             >
-              <Plus className="w-4 h-4" />
+              <Plus aria-hidden="true" className="w-4 h-4" />
               <span>Catat Pendapatan Baru</span>
             </button>
           )}
         </div>
       </div>
 
+      {isError && <QueryErrorAlert error={error} onRetry={refetch} />}
+
       {/* KPI Cards */}
       <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
-        <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
-          <div className="flex items-center justify-between text-slate-400">
+        <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm min-w-0">
+          <div className="flex items-center justify-between gap-2 text-slate-500">
             <span className="text-xs font-bold uppercase tracking-wider">Total Keseluruhan Pendapatan</span>
-            <TrendingUp className="w-4 h-4 text-emerald-600" />
+            <TrendingUp aria-hidden="true" className="w-4 h-4 text-emerald-600 shrink-0" />
           </div>
-          <p className="text-2xl font-extrabold text-emerald-800 font-mono mt-2">
-            {formatRupiah(meta.totalKeseluruhan ?? totalNominal)}
+          <p className="text-2xl font-extrabold text-emerald-800 font-mono tabular-nums mt-2">
+            {isLoading ? '...' : isError ? '-' : formatRupiah(meta.totalKeseluruhan ?? totalNominal)}
           </p>
-          <span className="text-xs text-emerald-600 font-semibold mt-1 flex items-center gap-1">
-            <ArrowUpRight className="w-3.5 h-3.5" /> Akumulasi Seluruh Halaman ({meta.total.toLocaleString('id-ID')} Data)
+          <span className="text-xs text-emerald-700 font-semibold mt-1 flex items-center gap-1 tabular-nums">
+            <ArrowUpRight aria-hidden="true" className="w-3.5 h-3.5 shrink-0" /> Akumulasi Seluruh Halaman ({isError ? '-' : meta.total.toLocaleString('id-ID')} Data)
           </span>
         </div>
 
-        <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
-          <div className="flex items-center justify-between text-slate-400">
+        <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm min-w-0">
+          <div className="flex items-center justify-between gap-2 text-slate-500">
             <span className="text-xs font-bold uppercase tracking-wider">Kas Tunai Masuk</span>
-            <Banknote className="w-4 h-4 text-emerald-500" />
+            <Banknote aria-hidden="true" className="w-4 h-4 text-emerald-500 shrink-0" />
           </div>
-          <p className="text-2xl font-extrabold text-emerald-800 font-mono mt-2">
-            {formatRupiah(tunaiTotal)}
+          <p className="text-2xl font-extrabold text-emerald-800 font-mono tabular-nums mt-2">
+            {isLoading ? '...' : isError ? '-' : formatRupiah(tunaiTotal)}
           </p>
           <span className="text-xs text-slate-500 mt-1 block">Metode Tunai / Cash Register</span>
         </div>
 
-        <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
-          <div className="flex items-center justify-between text-slate-400">
+        <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm min-w-0">
+          <div className="flex items-center justify-between gap-2 text-slate-500">
             <span className="text-xs font-bold uppercase tracking-wider">Transfer Bank Masuk</span>
-            <CreditCard className="w-4 h-4 text-blue-500" />
+            <CreditCard aria-hidden="true" className="w-4 h-4 text-blue-500 shrink-0" />
           </div>
-          <p className="text-2xl font-extrabold text-blue-900 font-mono mt-2">
-            {formatRupiah(transferTotal)}
+          <p className="text-2xl font-extrabold text-blue-900 font-mono tabular-nums mt-2">
+            {isLoading ? '...' : isError ? '-' : formatRupiah(transferTotal)}
           </p>
           <span className="text-xs text-slate-500 mt-1 block">Rekening Bank (BCA/BRI/BNI)</span>
         </div>
 
-        <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
-          <div className="flex items-center justify-between text-slate-400">
+        <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm min-w-0">
+          <div className="flex items-center justify-between gap-2 text-slate-500">
             <span className="text-xs font-bold uppercase tracking-wider">Total Transaksi</span>
-            <FileCheck2 className="w-4 h-4 text-amber-500" />
+            <FileCheck2 aria-hidden="true" className="w-4 h-4 text-amber-500 shrink-0" />
           </div>
-          <p className="text-2xl font-extrabold text-slate-900 font-mono mt-2">
-            {meta.total} <span className="text-sm font-normal text-slate-400">Pemasukan</span>
+          <p className="text-2xl font-extrabold text-slate-900 font-mono tabular-nums mt-2">
+            {isLoading ? '...' : isError ? '-' : meta.total.toLocaleString('id-ID')} <span className="text-sm font-normal text-slate-400">Pemasukan</span>
           </p>
           <span className="text-xs text-slate-500 mt-1 block">Database Riwayat Transaksi</span>
         </div>
@@ -345,9 +372,10 @@ export const PendapatanLainPage: React.FC = () => {
         {/* Baris 1: Search, Kategori, Status */}
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
           <div className="relative w-full">
-            <Search className="w-4 h-4 absolute left-3 top-3.5 text-slate-400" />
+            <Search aria-hidden="true" className="w-4 h-4 absolute left-3 top-3.5 text-slate-400" />
             <input
               type="text"
+              aria-label="Cari invoice atau mitra"
               placeholder="Cari invoice (misal: LNY), mitra..."
               value={search}
               onChange={(e) => {
@@ -380,6 +408,7 @@ export const PendapatanLainPage: React.FC = () => {
           {/* Status Filter (Aktif vs Dihapus) */}
           <div className="w-full">
             <select
+              aria-label="Filter status transaksi"
               value={selectedStatus}
               onChange={(e) => {
                 setSelectedStatus(e.target.value);
@@ -406,10 +435,10 @@ export const PendapatanLainPage: React.FC = () => {
                   setEndDate('');
                   setPage(1);
                 }}
-                className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs text-rose-600 hover:text-rose-700 bg-rose-50 hover:bg-rose-100 font-bold rounded-xl transition-colors border border-rose-200/60 min-h-[42px]"
+                className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs text-rose-600 hover:text-rose-700 bg-rose-50 hover:bg-rose-100 font-bold rounded-xl transition-colors border border-rose-200/60 min-h-[42px] cursor-pointer"
                 title="Reset semua filter"
               >
-                <X className="w-3.5 h-3.5" />
+                <X aria-hidden="true" className="w-3.5 h-3.5" />
                 <span>Reset Filter</span>
               </button>
             </div>
@@ -428,7 +457,7 @@ export const PendapatanLainPage: React.FC = () => {
                 setEndDate(today);
                 setPage(1);
               }}
-              className={`px-3 py-1.5 rounded-lg whitespace-nowrap transition-all ${
+              className={`px-3 py-1.5 rounded-lg whitespace-nowrap transition-colors cursor-pointer ${
                 startDate === getTodayDateString() && endDate === getTodayDateString()
                   ? 'bg-white text-emerald-700 shadow-xs font-bold'
                   : 'text-slate-600 hover:text-slate-900'
@@ -444,7 +473,7 @@ export const PendapatanLainPage: React.FC = () => {
                 setEndDate(m.endDate);
                 setPage(1);
               }}
-              className={`px-3 py-1.5 rounded-lg whitespace-nowrap transition-all ${
+              className={`px-3 py-1.5 rounded-lg whitespace-nowrap transition-colors cursor-pointer ${
                 startDate === getCurrentMonthRange().startDate && endDate === getCurrentMonthRange().endDate
                   ? 'bg-white text-emerald-700 shadow-xs font-bold'
                   : 'text-slate-600 hover:text-slate-900'
@@ -460,7 +489,7 @@ export const PendapatanLainPage: React.FC = () => {
                 setEndDate(m.endDate);
                 setPage(1);
               }}
-              className={`px-3 py-1.5 rounded-lg whitespace-nowrap transition-all ${
+              className={`px-3 py-1.5 rounded-lg whitespace-nowrap transition-colors cursor-pointer ${
                 startDate === getLastMonthRange().startDate && endDate === getLastMonthRange().endDate
                   ? 'bg-white text-emerald-700 shadow-xs font-bold'
                   : 'text-slate-600 hover:text-slate-900'
@@ -475,7 +504,7 @@ export const PendapatanLainPage: React.FC = () => {
                 setEndDate('');
                 setPage(1);
               }}
-              className={`px-3 py-1.5 rounded-lg whitespace-nowrap transition-all ${
+              className={`px-3 py-1.5 rounded-lg whitespace-nowrap transition-colors cursor-pointer ${
                 !startDate && !endDate
                   ? 'bg-white text-emerald-700 shadow-xs font-bold'
                   : 'text-slate-600 hover:text-slate-900'
@@ -489,6 +518,7 @@ export const PendapatanLainPage: React.FC = () => {
           <div className="grid grid-cols-2 sm:flex items-center gap-2">
             <input
               type="date"
+              aria-label="Dari tanggal"
               value={startDate}
               onChange={(e) => {
                 setStartDate(e.target.value);
@@ -500,6 +530,7 @@ export const PendapatanLainPage: React.FC = () => {
             <span className="hidden sm:inline text-slate-400 text-xs font-medium">s/d</span>
             <input
               type="date"
+              aria-label="Sampai tanggal"
               value={endDate}
               onChange={(e) => {
                 setEndDate(e.target.value);
@@ -536,6 +567,12 @@ export const PendapatanLainPage: React.FC = () => {
                     Memuat data pendapatan lainnya...
                   </td>
                 </tr>
+              ) : isError ? (
+                <tr>
+                  <td colSpan={9} className="p-10 text-center text-rose-700 font-medium">
+                    Data pendapatan lainnya gagal dimuat. Gunakan tombol Muat Ulang di atas.
+                  </td>
+                </tr>
               ) : rawItems.length === 0 ? (
                 <tr>
                   <td colSpan={9} className="p-10 text-center">
@@ -554,9 +591,9 @@ export const PendapatanLainPage: React.FC = () => {
                             setEndDate(m.endDate);
                             setPage(1);
                           }}
-                          className="px-3 py-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-xs font-bold rounded-lg border border-emerald-200 transition-all cursor-pointer"
+                          className="px-3 py-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-xs font-bold rounded-lg border border-emerald-200 transition-colors cursor-pointer"
                         >
-                          Lihat Bulan Lalu (Oktober 2026)
+                          Lihat Bulan Lalu
                         </button>
                         <button
                           type="button"
@@ -565,7 +602,7 @@ export const PendapatanLainPage: React.FC = () => {
                             setEndDate('');
                             setPage(1);
                           }}
-                          className="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold rounded-lg transition-all cursor-pointer"
+                          className="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold rounded-lg transition-colors cursor-pointer"
                         >
                           Tampilkan Semua Waktu
                         </button>
@@ -587,10 +624,10 @@ export const PendapatanLainPage: React.FC = () => {
                         isBatal ? 'opacity-60 bg-rose-50/20 line-through' : ''
                       }`}
                     >
-                      <td className="p-4 text-center font-mono text-slate-400 text-xs">
+                      <td className="p-4 text-center font-mono tabular-nums text-slate-400 text-xs">
                         {(page - 1) * limit + i + 1}
                       </td>
-                      <td className="p-4 font-medium text-slate-700 whitespace-nowrap">
+                      <td className="p-4 font-medium text-slate-700 whitespace-nowrap tabular-nums">
                         {item.tanggal ? item.tanggal.slice(0, 10) : '-'}
                       </td>
                       <td className="p-4 font-mono font-bold text-slate-900 whitespace-nowrap">
@@ -606,7 +643,7 @@ export const PendapatanLainPage: React.FC = () => {
                       <td className="p-4 text-slate-600 max-w-xs truncate" title={item.keterangan}>
                         {item.keterangan || '-'}
                       </td>
-                      <td className="p-4 text-center">
+                      <td className="p-4 text-center whitespace-nowrap">
                         <span
                           className={`px-2 py-0.5 rounded-md text-xs font-bold ${
                             item.paymentMethod === 'TRANSFER'
@@ -617,49 +654,58 @@ export const PendapatanLainPage: React.FC = () => {
                           {item.paymentMethod || 'TUNAI'}
                         </span>
                       </td>
-                      <td className="p-4 text-right font-mono font-bold text-emerald-700 whitespace-nowrap">
+                      <td className="p-4 text-right font-mono tabular-nums font-bold text-emerald-700 whitespace-nowrap">
                         {formatRupiah(Number(item.total || 0))}
                       </td>
                       <td className="p-4 text-center whitespace-nowrap">
                         {isBatal ? (
                           <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-rose-50 text-rose-700 border border-rose-200">
-                            <XCircle className="w-3 h-3 text-rose-500" />
+                            <XCircle aria-hidden="true" className="w-3 h-3 text-rose-500" />
                             Dihapus
                           </span>
                         ) : (
                           <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
-                            <CheckCircle2 className="w-3 h-3 text-emerald-500" />
+                            <CheckCircle2 aria-hidden="true" className="w-3 h-3 text-emerald-500" />
                             Aktif
                           </span>
                         )}
                       </td>
-                      <td className="p-4 text-center">
+                      <td className="p-4 text-center whitespace-nowrap">
                         <div className="flex items-center justify-center space-x-1">
                           <button
+                            type="button"
+                            aria-label={`Lihat detail transaksi ${item.invoice}`}
                             onClick={() => setDetailTx(item)}
                             title="Lihat Detail Transaksi & Jurnal"
                             className="p-1.5 hover:bg-slate-200 text-slate-600 rounded-lg transition-colors cursor-pointer"
                           >
-                            <Eye className="w-4 h-4 text-blue-600" />
+                            <Eye aria-hidden="true" className="w-4 h-4 text-blue-600" />
                           </button>
                           {!isBatal && (
                             <>
                               {canUpdate && (
                                 <button
+                                  type="button"
+                                  aria-label={`Edit transaksi ${item.invoice}`}
                                   onClick={() => handleOpenEdit(item)}
                                   title="Edit Keterangan / Tanggal"
                                   className="p-1.5 hover:bg-slate-200 text-slate-600 rounded-lg transition-colors cursor-pointer"
                                 >
-                                  <Edit2 className="w-4 h-4 text-amber-600" />
+                                  <Edit2 aria-hidden="true" className="w-4 h-4 text-amber-600" />
                                 </button>
                               )}
                               {canDelete && (
                                 <button
-                                  onClick={() => setDeleteTx(item)}
+                                  type="button"
+                                  aria-label={`Batalkan transaksi ${item.invoice}`}
+                                  onClick={() => {
+                                    deleteMutation.reset();
+                                    setDeleteTx(item);
+                                  }}
                                   title="Batalkan Transaksi (Soft Delete)"
                                   className="p-1.5 hover:bg-rose-100 text-slate-600 rounded-lg transition-colors cursor-pointer"
                                 >
-                                  <Trash2 className="w-4 h-4 text-rose-600" />
+                                  <Trash2 aria-hidden="true" className="w-4 h-4 text-rose-600" />
                                 </button>
                               )}
                             </>
@@ -673,20 +719,20 @@ export const PendapatanLainPage: React.FC = () => {
             </tbody>
             <tfoot className="bg-slate-50 border-t-2 border-slate-300 font-bold text-xs">
               <tr className="border-b border-slate-200 text-slate-600">
-                <td colSpan={6} className="py-2.5 px-4 text-right">
-                  Subtotal Halaman Ini ({rawItems.length} Transaksi):
+                <td colSpan={6} className="py-2.5 px-4 text-right tabular-nums">
+                  Subtotal Halaman Ini ({isError ? '-' : rawItems.length} Transaksi):
                 </td>
-                <td className="py-2.5 px-4 text-right font-mono text-slate-800 whitespace-nowrap">
-                  {formatRupiah(totalNominal)}
+                <td className="py-2.5 px-4 text-right font-mono tabular-nums text-slate-800 whitespace-nowrap">
+                  {isError ? '-' : formatRupiah(totalNominal)}
                 </td>
                 <td colSpan={2}></td>
               </tr>
               <tr className="bg-emerald-50/70 text-slate-900 font-extrabold text-[13px]">
-                <td colSpan={6} className="py-3.5 px-4 text-right uppercase tracking-wider text-emerald-900">
-                  Total Keseluruhan ({meta.total.toLocaleString('id-ID')} Transaksi):
+                <td colSpan={6} className="py-3.5 px-4 text-right uppercase tracking-wider text-emerald-900 tabular-nums">
+                  Total Keseluruhan ({isError ? '-' : meta.total.toLocaleString('id-ID')} Transaksi):
                 </td>
-                <td className="py-3.5 px-4 text-right font-mono text-emerald-700 whitespace-nowrap">
-                  {formatRupiah(meta.totalKeseluruhan ?? totalNominal)}
+                <td className="py-3.5 px-4 text-right font-mono tabular-nums text-emerald-700 whitespace-nowrap">
+                  {isError ? '-' : formatRupiah(meta.totalKeseluruhan ?? totalNominal)}
                 </td>
                 <td colSpan={2}></td>
               </tr>
@@ -711,27 +757,36 @@ export const PendapatanLainPage: React.FC = () => {
 
       {/* Modal 1: + Catat Pendapatan Baru */}
       {isAddOpen && (
-        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl shadow-xl w-full max-w-md overflow-hidden animate-in fade-in zoom-in-95 duration-150">
-            <div className="p-5 border-b border-slate-100 flex items-center justify-between">
-              <div className="flex items-center space-x-2.5">
-                <div className="w-9 h-9 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center font-bold">
-                  <Coins className="w-5 h-5" />
+        <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl shadow-xl border border-slate-200 w-full max-w-md max-h-[90vh] flex flex-col overflow-hidden">
+            <div className="p-5 border-b border-slate-100 flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="w-9 h-9 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center font-bold shrink-0">
+                  <Coins aria-hidden="true" className="w-5 h-5" />
                 </div>
-                <div>
+                <div className="min-w-0">
                   <h3 className="font-bold text-slate-800 text-base">Catat Pendapatan Lain-Lain</h3>
                   <p className="text-xs text-slate-500">Posting kas masuk & jurnal otomatis</p>
                 </div>
               </div>
               <button
-                onClick={() => setIsAddOpen(false)}
-                className="p-1 hover:bg-slate-100 text-slate-400 rounded-lg"
+                type="button"
+                aria-label="Tutup modal"
+                onClick={handleCloseAdd}
+                className="p-1 hover:bg-slate-100 text-slate-400 rounded-lg cursor-pointer shrink-0"
               >
-                <X className="w-5 h-5" />
+                <X aria-hidden="true" className="w-5 h-5" />
               </button>
             </div>
 
-            <form onSubmit={handleSubmitAdd} className="p-5 space-y-4 text-sm">
+            <form onSubmit={handleSubmitAdd} className="p-5 space-y-4 text-sm overflow-y-auto">
+              {(formError || createMutation.isError) && (
+                <QueryErrorAlert
+                  title="Gagal mencatat pendapatan lain-lain"
+                  error={formError || createMutation.error}
+                />
+              )}
+
               <div>
                 <label className="block text-xs font-bold text-slate-700 uppercase mb-1">Tanggal</label>
                 <input
@@ -816,10 +871,10 @@ export const PendapatanLainPage: React.FC = () => {
                   value={formNominal}
                   onChange={setFormNominal}
                   placeholder="Contoh: Rp 1.000.000"
-                  className="w-full px-3 py-2 border border-slate-200 rounded-xl font-mono text-base font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                  className="w-full px-3 py-2 border border-slate-200 rounded-xl font-mono tabular-nums text-base font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500"
                 />
                 {formNominal > 0 && (
-                  <p className="text-xs font-mono text-emerald-600 font-semibold mt-1">
+                  <p className="text-xs font-mono tabular-nums text-emerald-700 font-semibold mt-1">
                     Terbilang: {formatRupiah(formNominal)}
                   </p>
                 )}
@@ -841,15 +896,15 @@ export const PendapatanLainPage: React.FC = () => {
               <div className="pt-2 flex items-center justify-end space-x-2">
                 <button
                   type="button"
-                  onClick={() => setIsAddOpen(false)}
-                  className="px-4 py-2 border border-slate-200 text-slate-600 rounded-xl hover:bg-slate-50 font-semibold"
+                  onClick={handleCloseAdd}
+                  className="px-4 py-2 border border-slate-200 text-slate-600 rounded-xl hover:bg-slate-50 font-semibold cursor-pointer"
                 >
                   Batal
                 </button>
                 <button
                   type="submit"
                   disabled={createMutation.isPending || !formKategoriId || formNominal <= 0}
-                  className="px-5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl font-bold shadow-md shadow-emerald-500/20 disabled:opacity-50"
+                  className="px-5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl font-bold shadow-sm disabled:opacity-50 transition-colors cursor-pointer"
                 >
                   {createMutation.isPending ? 'Menyimpan...' : 'Simpan Transaksi'}
                 </button>
@@ -861,31 +916,33 @@ export const PendapatanLainPage: React.FC = () => {
 
       {/* Modal 2: Detail Transaksi & Jurnal */}
       {detailTx && (
-        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl shadow-xl w-full max-w-lg overflow-hidden animate-in fade-in zoom-in-95 duration-150">
-            <div className="p-5 border-b border-slate-100 flex items-center justify-between">
-              <div className="flex items-center space-x-2.5">
-                <div className="w-9 h-9 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center font-bold">
-                  <Receipt className="w-5 h-5" />
+        <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl shadow-xl border border-slate-200 w-full max-w-lg max-h-[90vh] flex flex-col overflow-hidden">
+            <div className="p-5 border-b border-slate-100 flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="w-9 h-9 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center font-bold shrink-0">
+                  <Receipt aria-hidden="true" className="w-5 h-5" />
                 </div>
-                <div>
+                <div className="min-w-0">
                   <h3 className="font-bold text-slate-800 text-base">Detail Transaksi & Jurnal</h3>
-                  <p className="text-xs font-mono text-slate-500">{detailTx.invoice}</p>
+                  <p className="text-xs font-mono text-slate-500 truncate">{detailTx.invoice}</p>
                 </div>
               </div>
               <button
+                type="button"
+                aria-label="Tutup modal"
                 onClick={() => setDetailTx(null)}
-                className="p-1 hover:bg-slate-100 text-slate-400 rounded-lg"
+                className="p-1 hover:bg-slate-100 text-slate-400 rounded-lg cursor-pointer shrink-0"
               >
-                <X className="w-5 h-5" />
+                <X aria-hidden="true" className="w-5 h-5" />
               </button>
             </div>
 
-            <div className="p-5 space-y-4 text-sm">
+            <div className="p-5 space-y-4 text-sm overflow-y-auto">
               <div className="grid grid-cols-2 gap-3 bg-slate-50 p-3.5 rounded-xl border border-slate-100 text-xs">
                 <div>
                   <span className="text-slate-400 font-semibold block">Tanggal:</span>
-                  <span className="font-bold text-slate-800">{detailTx.tanggal ? detailTx.tanggal.slice(0, 10) : '-'}</span>
+                  <span className="font-bold text-slate-800 tabular-nums">{detailTx.tanggal ? detailTx.tanggal.slice(0, 10) : '-'}</span>
                 </div>
                 <div>
                   <span className="text-slate-400 font-semibold block">Status:</span>
@@ -905,7 +962,7 @@ export const PendapatanLainPage: React.FC = () => {
                 </div>
                 <div>
                   <span className="text-slate-400 font-semibold block">Total Nominal:</span>
-                  <span className="font-bold font-mono text-emerald-700 text-sm">
+                  <span className="font-bold font-mono tabular-nums text-emerald-700 text-sm">
                     {formatRupiah(Number(detailTx.total || 0))}
                   </span>
                 </div>
@@ -920,7 +977,7 @@ export const PendapatanLainPage: React.FC = () => {
                 <h4 className="text-xs font-bold text-slate-700 uppercase tracking-wider mb-2">
                   Rincian Kategori
                 </h4>
-                <div className="border border-slate-100 rounded-xl overflow-hidden">
+                <div className="border border-slate-100 rounded-xl overflow-x-auto">
                   <table className="w-full text-left text-xs">
                     <thead className="bg-slate-50 border-b border-slate-100 text-slate-500 font-semibold">
                       <tr>
@@ -934,7 +991,7 @@ export const PendapatanLainPage: React.FC = () => {
                           <td className="p-2.5 font-medium text-slate-800">
                             {d.kategori?.name || `Kategori ID: ${d.kategoriId || '-'}`}
                           </td>
-                          <td className="p-2.5 text-right font-mono font-bold text-slate-900">
+                          <td className="p-2.5 text-right font-mono tabular-nums font-bold text-slate-900 whitespace-nowrap">
                             {formatRupiah(Number(d.subtotal || detailTx.total || 0))}
                           </td>
                         </tr>
@@ -949,7 +1006,7 @@ export const PendapatanLainPage: React.FC = () => {
                 <span className="font-bold text-emerald-900 block mb-1">
                   Posting Buku Besar (Double-Entry General Ledger):
                 </span>
-                <p className="text-emerald-800 leading-relaxed">
+                <p className="text-emerald-800 leading-relaxed tabular-nums">
                   • <b>Debit:</b> {detailTx.paymentMethod === 'TRANSFER' ? 'Bank (Transfer)' : 'Kas Tunai'} (+{formatRupiah(Number(detailTx.total || 0))})
                   <br />
                   • <b>Kredit:</b> {detailTx.details?.[0]?.kategori?.name || 'Pendapatan Lain-Lain'} (+{formatRupiah(Number(detailTx.total || 0))})
@@ -958,8 +1015,9 @@ export const PendapatanLainPage: React.FC = () => {
 
               <div className="pt-2 flex justify-end">
                 <button
+                  type="button"
                   onClick={() => setDetailTx(null)}
-                  className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold rounded-xl text-xs"
+                  className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold rounded-xl text-xs cursor-pointer"
                 >
                   Tutup
                 </button>
@@ -971,27 +1029,40 @@ export const PendapatanLainPage: React.FC = () => {
 
       {/* Modal 3: Edit Transaksi */}
       {editTx && (
-        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl shadow-xl w-full max-w-lg overflow-hidden animate-in fade-in zoom-in-95 duration-150">
-            <div className="p-5 border-b border-slate-100 flex items-center justify-between">
-              <div className="flex items-center space-x-2.5">
-                <div className="w-9 h-9 rounded-xl bg-amber-50 text-amber-600 flex items-center justify-center font-bold">
-                  <Edit2 className="w-5 h-5" />
+        <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl shadow-xl border border-slate-200 w-full max-w-lg overflow-hidden">
+            <div className="p-5 border-b border-slate-100 flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="w-9 h-9 rounded-xl bg-amber-50 text-amber-600 flex items-center justify-center font-bold shrink-0">
+                  <Edit2 aria-hidden="true" className="w-5 h-5" />
                 </div>
-                <div>
+                <div className="min-w-0">
                   <h3 className="font-bold text-slate-800 text-base">Edit Catatan Pendapatan Lain-Lain</h3>
-                  <p className="text-xs font-mono text-slate-500">{editTx.invoice}</p>
+                  <p className="text-xs font-mono text-slate-500 truncate">{editTx.invoice}</p>
                 </div>
               </div>
               <button
-                onClick={() => setEditTx(null)}
-                className="p-1 hover:bg-slate-100 text-slate-400 rounded-lg"
+                type="button"
+                aria-label="Tutup modal"
+                onClick={() => {
+                  setEditError(null);
+                  updateMutation.reset();
+                  setEditTx(null);
+                }}
+                className="p-1 hover:bg-slate-100 text-slate-400 rounded-lg cursor-pointer shrink-0"
               >
-                <X className="w-5 h-5" />
+                <X aria-hidden="true" className="w-5 h-5" />
               </button>
             </div>
 
             <form onSubmit={handleSubmitEdit} className="p-5 space-y-4 text-xs max-h-[80vh] overflow-y-auto">
+              {(editError || updateMutation.isError) && (
+                <QueryErrorAlert
+                  title="Gagal memperbarui pendapatan lain-lain"
+                  error={editError || updateMutation.error}
+                />
+              )}
+
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
                   <label className="block text-xs font-bold text-slate-700 uppercase mb-1">Tanggal Transaksi</label>
@@ -1070,10 +1141,10 @@ export const PendapatanLainPage: React.FC = () => {
                   value={editNominal}
                   onChange={setEditNominal}
                   placeholder="Contoh: Rp 1.000.000"
-                  className="w-full px-3 py-2 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-500 font-mono font-bold text-xs"
+                  className="w-full px-3 py-2 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-500 font-mono tabular-nums font-bold text-xs"
                 />
                 {editNominal > 0 && (
-                  <p className="text-xs font-mono text-emerald-600 font-semibold mt-1">
+                  <p className="text-xs font-mono tabular-nums text-emerald-700 font-semibold mt-1">
                     Terbilang: {formatRupiah(editNominal)}
                   </p>
                 )}
@@ -1094,15 +1165,19 @@ export const PendapatanLainPage: React.FC = () => {
               <div className="pt-2 flex items-center justify-end space-x-2">
                 <button
                   type="button"
-                  onClick={() => setEditTx(null)}
-                  className="px-4 py-2 border border-slate-200 text-slate-600 rounded-xl hover:bg-slate-50 font-semibold text-xs"
+                  onClick={() => {
+                    setEditError(null);
+                    updateMutation.reset();
+                    setEditTx(null);
+                  }}
+                  className="px-4 py-2 border border-slate-200 text-slate-600 rounded-xl hover:bg-slate-50 font-semibold text-xs cursor-pointer"
                 >
                   Batal
                 </button>
                 <button
                   type="submit"
                   disabled={updateMutation.isPending}
-                  className="px-5 py-2 bg-emerald-600 text-white rounded-xl hover:bg-emerald-700 font-bold shadow-md text-xs cursor-pointer"
+                  className="px-5 py-2 bg-emerald-600 text-white rounded-xl hover:bg-emerald-700 disabled:opacity-50 font-bold shadow-sm text-xs transition-colors cursor-pointer"
                 >
                   {updateMutation.isPending ? 'Menyimpan...' : 'Perbarui Pendapatan & Jurnal'}
                 </button>
@@ -1114,26 +1189,35 @@ export const PendapatanLainPage: React.FC = () => {
 
       {/* Modal 4: Konfirmasi Soft Delete / Batal */}
       {deleteTx && (
-        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl shadow-xl w-full max-w-sm overflow-hidden animate-in fade-in zoom-in-95 duration-150">
+        <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl shadow-xl border border-slate-200 w-full max-w-sm overflow-hidden">
             <div className="p-5 space-y-3">
               <div className="w-12 h-12 rounded-2xl bg-rose-50 text-rose-600 flex items-center justify-center mx-auto">
-                <AlertTriangle className="w-6 h-6" />
+                <AlertTriangle aria-hidden="true" className="w-6 h-6" />
               </div>
               <div className="text-center">
                 <h3 className="font-bold text-slate-900 text-base">Batalkan Transaksi Ini?</h3>
                 <p className="text-xs text-slate-500 mt-1 leading-relaxed">
                   Status transaksi <span className="font-mono font-bold text-slate-800">{deleteTx.invoice}</span> sebesar{' '}
-                  <span className="font-bold text-rose-600">{formatRupiah(Number(deleteTx.total || 0))}</span> akan diubah menjadi <span className="font-bold text-rose-600">BATAL</span>.
+                  <span className="font-bold text-rose-600 tabular-nums">{formatRupiah(Number(deleteTx.total || 0))}</span> akan diubah menjadi <span className="font-bold text-rose-600">BATAL</span>.
                 </p>
               </div>
+              {deleteMutation.isError && (
+                <QueryErrorAlert
+                  title="Gagal membatalkan transaksi"
+                  error={deleteMutation.error}
+                />
+              )}
             </div>
 
             <div className="p-4 bg-slate-50 border-t border-slate-100 flex items-center justify-end space-x-2">
               <button
                 type="button"
-                onClick={() => setDeleteTx(null)}
-                className="px-4 py-2 border border-slate-200 text-slate-600 rounded-xl hover:bg-white font-semibold text-xs"
+                onClick={() => {
+                  deleteMutation.reset();
+                  setDeleteTx(null);
+                }}
+                className="px-4 py-2 border border-slate-200 text-slate-600 rounded-xl hover:bg-white font-semibold text-xs cursor-pointer"
               >
                 Jangan Batalkan
               </button>
@@ -1141,7 +1225,7 @@ export const PendapatanLainPage: React.FC = () => {
                 type="button"
                 onClick={() => deleteMutation.mutate(Number(deleteTx.id))}
                 disabled={deleteMutation.isPending}
-                className="px-4 py-2 bg-rose-600 hover:bg-rose-700 text-white rounded-xl font-bold text-xs shadow-md shadow-rose-500/20 disabled:opacity-50"
+                className="px-4 py-2 bg-rose-600 hover:bg-rose-700 text-white rounded-xl font-bold text-xs shadow-sm disabled:opacity-50 transition-colors cursor-pointer"
               >
                 {deleteMutation.isPending ? 'Memproses...' : 'Ya, Batalkan Transaksi'}
               </button>

@@ -29,9 +29,9 @@ export const ExportButtonGroup: React.FC<ExportButtonGroupProps> = ({
           onClick={onExportExcel}
           disabled={isBusy}
           title="Unduh data dalam format Microsoft Excel (.xlsx)"
-          className="inline-flex items-center gap-1.5 px-3 py-2 bg-emerald-50 hover:bg-emerald-100 disabled:opacity-50 text-emerald-800 border border-emerald-300 rounded-xl text-xs font-bold transition-all shadow-2xs active:scale-95 cursor-pointer"
+          className="inline-flex items-center gap-1.5 px-3 py-2 bg-emerald-50 hover:bg-emerald-100 disabled:opacity-50 text-emerald-800 border border-emerald-300 rounded-xl text-xs font-bold transition-colors cursor-pointer"
         >
-          <FileSpreadsheet className="w-4 h-4 text-emerald-600 shrink-0" />
+          <FileSpreadsheet aria-hidden="true" className="w-4 h-4 text-emerald-600 shrink-0" />
           <span>{isExporting ? 'Mengekspor...' : excelLabel}</span>
         </button>
       )}
@@ -42,9 +42,9 @@ export const ExportButtonGroup: React.FC<ExportButtonGroupProps> = ({
           onClick={onExportPdf}
           disabled={isBusy}
           title="Unduh laporan dalam format dokumen cetak PDF (.pdf)"
-          className="inline-flex items-center gap-1.5 px-3 py-2 bg-rose-50 hover:bg-rose-100 disabled:opacity-50 text-rose-800 border border-rose-300 rounded-xl text-xs font-bold transition-all shadow-2xs active:scale-95 cursor-pointer"
+          className="inline-flex items-center gap-1.5 px-3 py-2 bg-rose-50 hover:bg-rose-100 disabled:opacity-50 text-rose-800 border border-rose-300 rounded-xl text-xs font-bold transition-colors cursor-pointer"
         >
-          <FileText className="w-4 h-4 text-rose-600 shrink-0" />
+          <FileText aria-hidden="true" className="w-4 h-4 text-rose-600 shrink-0" />
           <span>{isExporting ? 'Mengekspor...' : pdfLabel}</span>
         </button>
       )}

@@ -46,7 +46,7 @@ export const SearchableTransactionSelect: React.FC<SearchableTransactionSelectPr
   value,
   onChange,
   label,
-  placeholder = '🔍 Cari faktur transaksi asal (ketik no nota, nama mitra, produk)...',
+  placeholder = 'Cari faktur transaksi asal (ketik no nota, nama mitra, produk)...',
   required = false,
   disabled = false,
   error,
@@ -126,6 +126,10 @@ export const SearchableTransactionSelect: React.FC<SearchableTransactionSelectPr
       {/* Trigger Box */}
       <div className="relative">
         <div
+          role="combobox"
+          aria-expanded={isOpen}
+          aria-haspopup="listbox"
+          aria-disabled={disabled}
           tabIndex={disabled ? -1 : 0}
           onClick={() => {
             if (!disabled) setIsOpen((prev) => !prev);
@@ -139,7 +143,7 @@ export const SearchableTransactionSelect: React.FC<SearchableTransactionSelectPr
               setIsOpen(false);
             }
           }}
-          className={`w-full min-h-[42px] px-3 py-2 border rounded-xl text-xs flex items-center justify-between transition-all select-none ${
+          className={`w-full min-h-[42px] px-3 py-2 border rounded-xl text-xs flex items-center justify-between transition-all select-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500 ${
             disabled
               ? 'bg-slate-100 border-slate-200 text-slate-400 cursor-not-allowed opacity-90'
               : isOpen
@@ -150,15 +154,15 @@ export const SearchableTransactionSelect: React.FC<SearchableTransactionSelectPr
           }`}
         >
           {selectedTx ? (
-            <div className="flex items-center space-x-2 truncate pr-2">
-              <span className="font-mono font-bold text-amber-900 bg-amber-100/70 px-2 py-0.5 rounded border border-amber-200 shrink-0">
+            <div className="flex items-center space-x-2 truncate pr-2 min-w-0">
+              <span className="font-mono font-bold text-amber-900 bg-amber-100/70 px-2 py-0.5 rounded border border-amber-200 shrink-0 tabular-nums">
                 {selectedTx.invoice}
               </span>
               <span className="font-semibold text-slate-800 truncate">
                 {selectedTx.client?.name || 'Pelanggan Umum'}
               </span>
               <span className="text-slate-300 hidden sm:inline">|</span>
-              <span className="font-mono font-bold text-emerald-700 shrink-0 hidden sm:inline">
+              <span className="font-mono tabular-nums font-bold text-emerald-700 shrink-0 hidden sm:inline">
                 {formatRupiah(Number(selectedTx.total) || 0)}
               </span>
             </div>
@@ -170,14 +174,16 @@ export const SearchableTransactionSelect: React.FC<SearchableTransactionSelectPr
             {selectedTx && !disabled && (
               <button
                 type="button"
+                aria-label="Batal pilih transaksi"
                 onClick={handleClear}
                 title="Batal pilih transaksi"
-                className="p-1 hover:bg-slate-100 rounded-md text-slate-400 hover:text-slate-600 transition-colors"
+                className="p-1 hover:bg-slate-100 rounded-md text-slate-400 hover:text-slate-600 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500"
               >
-                <X className="w-3.5 h-3.5" />
+                <X aria-hidden="true" className="w-3.5 h-3.5" />
               </button>
             )}
             <ChevronDown
+              aria-hidden="true"
               className={`w-4 h-4 text-slate-400 transition-transform duration-200 ${
                 isOpen ? 'rotate-180 text-amber-600' : ''
               }`}
@@ -187,18 +193,19 @@ export const SearchableTransactionSelect: React.FC<SearchableTransactionSelectPr
 
         {/* Dropdown Menu */}
         {isOpen && (
-          <div className="absolute left-0 right-0 top-full mt-1.5 bg-white border border-slate-200 rounded-xl shadow-xl z-50 overflow-hidden animate-in fade-in zoom-in-95 duration-100">
+          <div className="absolute left-0 right-0 top-full mt-1.5 bg-white border border-slate-200 rounded-xl shadow-xl z-50 overflow-hidden">
             {/* Search Input Box */}
             <div className="p-2 border-b border-slate-100 bg-slate-50 sticky top-0 z-20">
               <div className="relative">
-                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-2.5" />
+                <Search aria-hidden="true" className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-2.5" />
                 <input
                   ref={searchInputRef}
                   type="text"
+                  aria-label="Cari faktur transaksi"
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
                   placeholder="Ketik no nota, nama pelanggan/mitra, atau nama barang..."
-                  className="w-full pl-8 pr-7 py-1.5 border border-slate-200 rounded-lg text-xs bg-white focus:outline-none focus:ring-2 focus:ring-amber-500/20 focus:border-amber-500"
+                  className="w-full pl-8 pr-7 py-1.5 border border-slate-200 rounded-lg text-xs bg-white focus:outline-none focus:ring-2 focus:ring-amber-500/20 focus:border-amber-500 focus-visible:ring-2 focus-visible:ring-amber-500"
                   onKeyDown={(e) => {
                     if (e.key === 'Escape') {
                       setIsOpen(false);
@@ -208,17 +215,18 @@ export const SearchableTransactionSelect: React.FC<SearchableTransactionSelectPr
                 {search && (
                   <button
                     type="button"
+                    aria-label="Hapus pencarian transaksi"
                     onClick={() => setSearch('')}
-                    className="absolute right-2 top-2 text-slate-400 hover:text-slate-600 p-0.5"
+                    className="absolute right-2 top-2 text-slate-400 hover:text-slate-600 p-0.5 rounded cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500"
                   >
-                    <X className="w-3 h-3" />
+                    <X aria-hidden="true" className="w-3 h-3" />
                   </button>
                 )}
               </div>
             </div>
 
             {/* List Item Transaksi */}
-            <div className="max-h-64 overflow-y-auto divide-y divide-slate-100">
+            <div role="listbox" className="max-h-64 overflow-y-auto divide-y divide-slate-100">
               {filteredTransactions.length === 0 ? (
                 <div className="p-4 text-center text-xs text-slate-400">
                   {transactions.length === 0
@@ -239,6 +247,8 @@ export const SearchableTransactionSelect: React.FC<SearchableTransactionSelectPr
                   return (
                     <div
                       key={String(t.id)}
+                      role="option"
+                      aria-selected={isSelected}
                       onClick={() => handleSelect(t)}
                       className={`p-3 text-xs cursor-pointer transition-colors ${
                         isSelected
@@ -248,13 +258,13 @@ export const SearchableTransactionSelect: React.FC<SearchableTransactionSelectPr
                     >
                       {/* Baris 1: Invoice, Tanggal, Metode, Nominal */}
                       <div className="flex items-center justify-between gap-2">
-                        <div className="flex items-center gap-1.5 flex-wrap">
-                          <span className="font-mono font-bold text-xs text-amber-900 bg-amber-100/60 px-1.5 py-0.5 rounded">
+                        <div className="flex items-center gap-1.5 flex-wrap min-w-0">
+                          <span className="font-mono font-bold text-xs text-amber-900 bg-amber-100/60 px-1.5 py-0.5 rounded tabular-nums">
                             {t.invoice}
                           </span>
-                          <span className="text-[10px] text-slate-500 flex items-center gap-1">
-                            <Calendar className="w-3 h-3 text-slate-400" />
-                            <span>{formatDateIndo(t.tanggal) || t.tanggal?.slice(0, 10)}</span>
+                          <span className="text-[10px] text-slate-500 flex items-center gap-1 tabular-nums">
+                            <Calendar aria-hidden="true" className="w-3 h-3 text-slate-400" />
+                            <span>{formatDateIndo(t.tanggal)}</span>
                           </span>
                           {t.paymentMethod && (
                             <span
@@ -271,18 +281,18 @@ export const SearchableTransactionSelect: React.FC<SearchableTransactionSelectPr
                           )}
                         </div>
 
-                        <span className="font-mono font-bold text-xs text-emerald-700 whitespace-nowrap">
+                        <span className="font-mono tabular-nums font-bold text-xs text-emerald-700 whitespace-nowrap shrink-0">
                           {formatRupiah(Number(t.total) || 0)}
                         </span>
                       </div>
 
                       {/* Baris 2: Nama Klien & Status terpilih */}
                       <div className="mt-1.5 flex items-center justify-between gap-2">
-                        <div className="flex items-center gap-1 text-slate-700 font-medium truncate">
-                          <User className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                        <div className="flex items-center gap-1 text-slate-700 font-medium truncate min-w-0">
+                          <User aria-hidden="true" className="w-3.5 h-3.5 text-slate-400 shrink-0" />
                           <span className="truncate">{t.client?.name || 'Pelanggan Umum'}</span>
                           {t.client?.type && (
-                            <span className="text-[9px] px-1 py-0.2 rounded bg-slate-100 text-slate-500">
+                            <span className="text-[9px] px-1 py-0.2 rounded bg-slate-100 text-slate-500 shrink-0">
                               {t.client.type}
                             </span>
                           )}
@@ -290,7 +300,7 @@ export const SearchableTransactionSelect: React.FC<SearchableTransactionSelectPr
 
                         {isSelected && (
                           <div className="flex items-center gap-1 text-[11px] font-bold text-amber-700 shrink-0">
-                            <Check className="w-3.5 h-3.5 text-amber-600" />
+                            <Check aria-hidden="true" className="w-3.5 h-3.5 text-amber-600" />
                             <span>Terpilih</span>
                           </div>
                         )}
@@ -298,8 +308,8 @@ export const SearchableTransactionSelect: React.FC<SearchableTransactionSelectPr
 
                       {/* Baris 3: Ringkasan Rincian Barang */}
                       {itemsList && (
-                        <div className="mt-1 flex items-center gap-1 text-[10px] text-slate-400 truncate">
-                          <Package className="w-3 h-3 text-slate-400 shrink-0" />
+                        <div className="mt-1 flex items-center gap-1 text-[10px] text-slate-400 truncate min-w-0">
+                          <Package aria-hidden="true" className="w-3 h-3 text-slate-400 shrink-0" />
                           <span className="truncate">{itemsList}</span>
                         </div>
                       )}
@@ -311,7 +321,7 @@ export const SearchableTransactionSelect: React.FC<SearchableTransactionSelectPr
 
             {/* Dropdown Footer */}
             <div className="px-3 py-1.5 bg-slate-50 border-t border-slate-100 text-[10px] text-slate-400 flex justify-between items-center">
-              <span>
+              <span className="tabular-nums">
                 {filteredTransactions.length} dari {transactions.length} transaksi
               </span>
               {search && <span className="text-amber-700 font-semibold">Filter aktif</span>}

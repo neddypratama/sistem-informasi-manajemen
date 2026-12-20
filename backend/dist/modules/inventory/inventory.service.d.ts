@@ -464,7 +464,7 @@ export declare class InventoryService {
         nomorKonversi: string;
         batchAllocations: import("@prisma/client/runtime/library").JsonValue | null;
     }>;
-    deleteKonversi(id: number, userId?: number): Promise<{
+    deleteKonversi(id: number, _userId?: number): Promise<{
         success: boolean;
         message: string;
     }>;

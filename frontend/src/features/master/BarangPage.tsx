@@ -5,6 +5,7 @@ import { SearchableSelect } from '../../components/SearchableSelect';
 import { ExportButtonGroup } from '../../components/ExportButtonGroup';
 import { exportToExcel } from '../../lib/export-utils';
 import { Pagination } from '../../components/Pagination';
+import { QueryErrorAlert } from '../../components/QueryErrorAlert';
 import {
   Package,
   Plus,
@@ -31,6 +32,9 @@ export const BarangPage: React.FC = () => {
   const [detailItem, setDetailItem] = useState<any | null>(null);
   const [editItem, setEditItem] = useState<any | null>(null);
   const [deleteItem, setDeleteItem] = useState<any | null>(null);
+  const [formError, setFormError] = useState<string | null>(null);
+  const [editError, setEditError] = useState<string | null>(null);
+  const [exportError, setExportError] = useState<unknown>(null);
 
   // Add form state
   const [formName, setFormName] = useState('');
@@ -64,7 +68,13 @@ export const BarangPage: React.FC = () => {
   });
 
   // 3. Fetch Barangs
-  const { data: barangsData, isLoading } = useQuery({
+  const {
+    data: barangsData,
+    isLoading,
+    isError,
+    error,
+    refetch,
+  } = useQuery({
     queryKey: ['barangsGrid', search, jenisId, selectedStatus, page, limit],
     queryFn: async () => {
       let url = `/master/barangs?page=${page}&limit=${limit}`;
@@ -83,6 +93,7 @@ export const BarangPage: React.FC = () => {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['barangsGrid'] });
+      setFormError(null);
       setIsAddOpen(false);
       setFormName('');
       setFormCode('');
@@ -96,6 +107,7 @@ export const BarangPage: React.FC = () => {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['barangsGrid'] });
+      setEditError(null);
       setEditItem(null);
     },
   });
@@ -110,19 +122,38 @@ export const BarangPage: React.FC = () => {
     },
   });
 
+  const handleOpenAdd = () => {
+    setFormError(null);
+    createMutation.reset();
+    setIsAddOpen(true);
+  };
+
+  const handleCloseAdd = () => {
+    setFormError(null);
+    createMutation.reset();
+    setIsAddOpen(false);
+  };
+
   const handleSubmitAdd = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!formName || !formJenisId) return;
+    setFormError(null);
+    createMutation.reset();
+    if (!formName.trim() || !formJenisId) {
+      setFormError('Nama barang dan jenis komoditas wajib diisi.');
+      return;
+    }
     createMutation.mutate({
-      name: formName,
+      name: formName.trim(),
       jenisId: Number(formJenisId),
       satuanId: formSatuanId ? Number(formSatuanId) : undefined,
       stokMinimum: formStokMin,
-      code: formCode || undefined,
+      code: formCode.trim() || undefined,
     });
   };
 
   const handleOpenEdit = (b: any) => {
+    setEditError(null);
+    updateMutation.reset();
     setEditItem(b);
     setEditName(b.name);
     setEditJenisId(b.jenisId ? Number(b.jenisId) : '');
@@ -130,13 +161,35 @@ export const BarangPage: React.FC = () => {
     setEditStokMin(Number(b.stokMinimum || 0));
   };
 
+  const handleCloseEdit = () => {
+    setEditError(null);
+    updateMutation.reset();
+    setEditItem(null);
+  };
+
+  const handleOpenDelete = (b: any) => {
+    deleteMutation.reset();
+    setDeleteItem(b);
+  };
+
+  const handleCloseDelete = () => {
+    deleteMutation.reset();
+    setDeleteItem(null);
+  };
+
   const handleSubmitEdit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!editItem || !editName) return;
+    if (!editItem) return;
+    setEditError(null);
+    updateMutation.reset();
+    if (!editName.trim()) {
+      setEditError('Nama barang wajib diisi.');
+      return;
+    }
     updateMutation.mutate({
       id: Number(editItem.id),
       data: {
-        name: editName,
+        name: editName.trim(),
         jenisId: editJenisId ? Number(editJenisId) : undefined,
         satuanId: editSatuanId ? Number(editSatuanId) : undefined,
         stokMinimum: editStokMin,
@@ -148,22 +201,25 @@ export const BarangPage: React.FC = () => {
   const meta = barangsData?.meta;
 
   const handleExportExcel = async () => {
+    setExportError(null);
     let dataToExport = items;
     try {
       if (meta?.total && meta.total > items.length) {
         let url = `/master/barangs?limit=1000&page=1`;
         if (search) url += `&search=${encodeURIComponent(search)}`;
         if (jenisId) url += `&jenisId=${jenisId}`;
+        if (selectedStatus) url += `&status=${selectedStatus}`;
         const res: any = await apiClient.get(url);
         if (res?.data && Array.isArray(res.data)) dataToExport = res.data;
         else if (Array.isArray(res)) dataToExport = res;
       }
-    } catch {
-      // fallback
+    } catch (err) {
+      setExportError(err);
+      return;
     }
 
     if (!dataToExport || dataToExport.length === 0) {
-      alert('Tidak ada data barang untuk diekspor');
+      setExportError('Tidak ada data barang untuk diekspor.');
       return;
     }
 
@@ -197,9 +253,9 @@ export const BarangPage: React.FC = () => {
     <div className="space-y-6">
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h2 className="text-2xl font-bold text-slate-800 tracking-tight flex items-center space-x-2">
-            <Package className="w-7 h-7 text-emerald-600" />
+        <div className="min-w-0">
+          <h2 className="text-2xl font-bold text-slate-800 tracking-tight flex items-center gap-2">
+            <Package aria-hidden="true" className="w-7 h-7 text-emerald-600 shrink-0" />
             <span>Master Data Barang & Komoditas</span>
           </h2>
           <p className="text-sm text-slate-500 mt-1">
@@ -207,31 +263,36 @@ export const BarangPage: React.FC = () => {
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <ExportButtonGroup onExportExcel={handleExportExcel} />
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <ExportButtonGroup onExportExcel={handleExportExcel} disabled={isLoading || items.length === 0} />
           <button
-            onClick={() => setIsAddOpen(true)}
-            className="flex items-center gap-2 px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs rounded-xl shadow-md transition-all active:scale-95"
+            type="button"
+            onClick={handleOpenAdd}
+            className="flex items-center gap-2 px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs rounded-xl shadow-md transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:ring-offset-2"
           >
-            <Plus className="w-4 h-4" />
+            <Plus aria-hidden="true" className="w-4 h-4" />
             <span>Tambah Barang Baru</span>
           </button>
         </div>
       </div>
 
+      {isError && <QueryErrorAlert error={error} onRetry={refetch} />}
+      {Boolean(exportError) && <QueryErrorAlert title="Gagal mengekspor data barang" error={exportError} />}
+
       {/* Filter & Search */}
       <div className="bg-white p-3.5 sm:p-4 rounded-2xl border border-slate-200 shadow-sm flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
-        <div className="relative flex-1">
-          <Search className="w-4 h-4 text-slate-400 absolute left-3 top-3" />
+        <div className="relative flex-1 min-w-0">
+          <Search aria-hidden="true" className="w-4 h-4 text-slate-400 absolute left-3 top-3" />
           <input
             type="text"
+            aria-label="Cari barang berdasarkan nama atau kode"
             value={search}
             onChange={(e) => {
               setSearch(e.target.value);
               setPage(1);
             }}
             placeholder="Cari nama barang atau kode..."
-            className="w-full pl-9 pr-4 py-2 text-xs border border-slate-200 rounded-xl bg-slate-50 focus:ring-1 focus:ring-emerald-500 focus:outline-none min-h-[40px]"
+            className="w-full pl-9 pr-4 py-2 text-xs border border-slate-200 rounded-xl bg-slate-50 focus:ring-1 focus:ring-emerald-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 min-h-[40px]"
           />
         </div>
 
@@ -257,12 +318,13 @@ export const BarangPage: React.FC = () => {
         {/* Status Filter */}
         <div className="w-full sm:w-52">
           <select
+            aria-label="Filter status barang"
             value={selectedStatus}
             onChange={(e) => {
               setSelectedStatus(e.target.value);
               setPage(1);
             }}
-            className="w-full px-3 py-2 border border-slate-200 rounded-xl text-xs font-semibold text-slate-700 bg-slate-50 focus:outline-none focus:ring-1 focus:ring-emerald-500 min-h-[40px]"
+            className="w-full px-3 py-2 border border-slate-200 rounded-xl text-xs font-semibold text-slate-700 bg-slate-50 focus:outline-none focus:ring-1 focus:ring-emerald-500 focus-visible:ring-2 focus-visible:ring-emerald-500 min-h-[40px]"
           >
             <option value="all">Semua Status (Aktif & Dihapus)</option>
             <option value="aktif">Aktif (Tidak Dihapus)</option>
@@ -297,7 +359,7 @@ export const BarangPage: React.FC = () => {
               ) : items.length === 0 ? (
                 <tr>
                   <td colSpan={8} className="p-10 text-center text-slate-400">
-                    Tidak ada barang yang cocok dengan kriteria pencarian.
+                    Tidak ada barang yang sesuai dengan filter pencarian saat ini.
                   </td>
                 </tr>
               ) : (
@@ -312,10 +374,10 @@ export const BarangPage: React.FC = () => {
                           : 'hover:bg-slate-50/80'
                       }`}
                     >
-                      <td className="p-4 text-center font-mono text-slate-400 text-xs">
+                      <td className="p-4 text-center font-mono tabular-nums text-slate-400 text-xs">
                         {(page - 1) * limit + idx + 1}
                       </td>
-                      <td className="p-4 font-mono font-bold text-xs text-emerald-700">
+                      <td className="p-4 font-mono tabular-nums font-bold text-xs text-emerald-700">
                         {b.code || `BRG-${String(b.id).padStart(4, '0')}`}
                       </td>
                       <td className="p-4 font-bold text-slate-800">{b.name}</td>
@@ -325,18 +387,18 @@ export const BarangPage: React.FC = () => {
                       <td className="p-4 text-xs text-slate-500 font-medium">
                         {b.satuan?.name || 'Kg'}
                       </td>
-                      <td className="p-4 text-center font-mono text-xs text-slate-700">
+                      <td className="p-4 text-center font-mono tabular-nums text-xs text-slate-700">
                         {b.stokMinimum || 0}
                       </td>
                       <td className="p-4 text-center whitespace-nowrap">
                         {isActive ? (
                           <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-800">
-                            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+                            <CheckCircle2 aria-hidden="true" className="w-3.5 h-3.5 text-emerald-600" />
                             <span>Aktif</span>
                           </span>
                         ) : (
                           <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-rose-100 text-rose-800">
-                            <XCircle className="w-3.5 h-3.5 text-rose-600" />
+                            <XCircle aria-hidden="true" className="w-3.5 h-3.5 text-rose-600" />
                             <span>Dihapus</span>
                           </span>
                         )}
@@ -344,27 +406,33 @@ export const BarangPage: React.FC = () => {
                       <td className="p-4 text-center">
                         <div className="flex items-center justify-center gap-1.5">
                           <button
+                            type="button"
                             onClick={() => setDetailItem(b)}
+                            aria-label={`Lihat detail ${b.name}`}
                             title="Lihat Detail"
-                            className="p-1.5 rounded-lg text-slate-500 hover:text-emerald-700 hover:bg-emerald-50 transition-colors"
+                            className="p-1.5 rounded-lg text-slate-500 hover:text-emerald-700 hover:bg-emerald-50 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
                           >
-                            <Eye className="w-4 h-4" />
+                            <Eye aria-hidden="true" className="w-4 h-4" />
                           </button>
                           {isActive && (
                             <>
                               <button
+                                type="button"
                                 onClick={() => handleOpenEdit(b)}
+                                aria-label={`Edit barang ${b.name}`}
                                 title="Edit Barang"
-                                className="p-1.5 rounded-lg text-slate-500 hover:text-amber-700 hover:bg-amber-50 transition-colors"
+                                className="p-1.5 rounded-lg text-slate-500 hover:text-amber-700 hover:bg-amber-50 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500"
                               >
-                                <Edit2 className="w-4 h-4" />
+                                <Edit2 aria-hidden="true" className="w-4 h-4" />
                               </button>
                               <button
-                                onClick={() => setDeleteItem(b)}
+                                type="button"
+                                onClick={() => handleOpenDelete(b)}
+                                aria-label={`Hapus barang ${b.name}`}
                                 title="Hapus Barang (Soft Delete)"
-                                className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors"
+                                className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500"
                               >
-                                <Trash2 className="w-4 h-4" />
+                                <Trash2 aria-hidden="true" className="w-4 h-4" />
                               </button>
                             </>
                           )}
@@ -395,18 +463,30 @@ export const BarangPage: React.FC = () => {
 
       {/* ================= MODAL TAMBAH BARANG ================= */}
       {isAddOpen && (
-        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-md overflow-hidden animate-in fade-in zoom-in-95 duration-150">
-            <div className="p-5 border-b border-slate-100 flex items-center justify-between bg-slate-50">
-              <h3 className="font-bold text-slate-900 text-base flex items-center gap-2">
-                <Plus className="w-5 h-5 text-emerald-600" />
+        <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-md max-h-[90vh] flex flex-col overflow-hidden">
+            <div className="p-5 border-b border-slate-100 flex items-center justify-between gap-3 bg-slate-50">
+              <h3 className="font-bold text-slate-900 text-base flex items-center gap-2 min-w-0">
+                <Plus aria-hidden="true" className="w-5 h-5 text-emerald-600 shrink-0" />
                 <span>Tambah Barang Baru</span>
               </h3>
-              <button onClick={() => setIsAddOpen(false)} className="p-1 rounded-lg text-slate-400 hover:bg-slate-200">
-                <X className="w-5 h-5" />
+              <button
+                type="button"
+                aria-label="Tutup modal"
+                onClick={handleCloseAdd}
+                className="p-1 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-200 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 shrink-0"
+              >
+                <X aria-hidden="true" className="w-5 h-5" />
               </button>
             </div>
-            <form onSubmit={handleSubmitAdd} className="p-6 space-y-4">
+            <form onSubmit={handleSubmitAdd} className="p-6 space-y-4 overflow-y-auto">
+              {(formError || createMutation.isError) && (
+                <QueryErrorAlert
+                  title="Gagal menambah barang"
+                  error={formError || createMutation.error}
+                />
+              )}
+
               <div>
                 <label className="block text-xs font-bold text-slate-600 uppercase mb-1">Nama Barang / Produk</label>
                 <input
@@ -414,18 +494,18 @@ export const BarangPage: React.FC = () => {
                   value={formName}
                   onChange={(e) => setFormName(e.target.value)}
                   placeholder="Misal: Telur Horn Super, Katul A1..."
-                  className="w-full border border-slate-200 rounded-xl p-2.5 text-xs font-semibold bg-white"
+                  className="w-full border border-slate-200 rounded-xl p-2.5 text-xs font-semibold bg-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
                   required
                 />
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-bold text-slate-600 uppercase mb-1">Jenis Komoditas</label>
                   <select
                     value={formJenisId}
                     onChange={(e) => setFormJenisId(e.target.value ? Number(e.target.value) : '')}
-                    className="w-full border border-slate-200 rounded-xl p-2.5 text-xs font-semibold bg-white"
+                    className="w-full border border-slate-200 rounded-xl p-2.5 text-xs font-semibold bg-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
                     required
                   >
                     <option value="">-- Pilih --</option>
@@ -439,7 +519,7 @@ export const BarangPage: React.FC = () => {
                   <select
                     value={formSatuanId}
                     onChange={(e) => setFormSatuanId(e.target.value ? Number(e.target.value) : '')}
-                    className="w-full border border-slate-200 rounded-xl p-2.5 text-xs font-semibold bg-white"
+                    className="w-full border border-slate-200 rounded-xl p-2.5 text-xs font-semibold bg-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
                   >
                     <option value="">-- Default (Kg) --</option>
                     {satuansData?.map((s: any) => (
@@ -449,14 +529,23 @@ export const BarangPage: React.FC = () => {
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-bold text-slate-600 uppercase mb-1">Stok Minimum Alert</label>
                   <input
                     type="number"
+                    min={0}
                     value={formStokMin}
-                    onChange={(e) => setFormStokMin(Number(e.target.value))}
-                    className="w-full border border-slate-200 rounded-xl p-2 text-xs font-mono bg-white"
+                    onChange={(e) => {
+                      const val = e.target.value.trim();
+                      if (val === '') {
+                        setFormStokMin(0);
+                        return;
+                      }
+                      const parsed = Number(val);
+                      if (Number.isFinite(parsed) && parsed >= 0) setFormStokMin(parsed);
+                    }}
+                    className="w-full border border-slate-200 rounded-xl p-2 text-xs font-mono tabular-nums bg-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
                   />
                 </div>
                 <div>
@@ -466,7 +555,7 @@ export const BarangPage: React.FC = () => {
                     value={formCode}
                     onChange={(e) => setFormCode(e.target.value)}
                     placeholder="Auto-generate"
-                    className="w-full border border-slate-200 rounded-xl p-2 text-xs font-mono bg-white"
+                    className="w-full border border-slate-200 rounded-xl p-2 text-xs font-mono bg-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
                   />
                 </div>
               </div>
@@ -474,15 +563,15 @@ export const BarangPage: React.FC = () => {
               <div className="flex justify-end gap-3 pt-3 border-t border-slate-100">
                 <button
                   type="button"
-                  onClick={() => setIsAddOpen(false)}
-                  className="px-4 py-2 border border-slate-200 text-slate-600 rounded-xl text-xs font-bold hover:bg-slate-100"
+                  onClick={handleCloseAdd}
+                  className="px-4 py-2 border border-slate-200 text-slate-600 rounded-xl text-xs font-bold hover:bg-slate-100 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-400"
                 >
                   Batal
                 </button>
                 <button
                   type="submit"
                   disabled={createMutation.isPending}
-                  className="px-5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold shadow-md"
+                  className="px-5 py-2 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white rounded-xl text-xs font-bold shadow-md cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:ring-offset-2"
                 >
                   {createMutation.isPending ? 'Menyimpan...' : 'Simpan Barang'}
                 </button>
@@ -494,18 +583,23 @@ export const BarangPage: React.FC = () => {
 
       {/* ================= MODAL DETAIL BARANG ================= */}
       {detailItem && (
-        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-sm overflow-hidden animate-in fade-in zoom-in-95 duration-150">
-            <div className="p-5 border-b border-slate-100 flex items-center justify-between bg-slate-50">
-              <h3 className="font-bold text-slate-900 text-base">Detail Barang</h3>
-              <button onClick={() => setDetailItem(null)} className="p-1 rounded-lg text-slate-400 hover:bg-slate-200">
-                <X className="w-5 h-5" />
+        <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-sm max-h-[90vh] flex flex-col overflow-hidden">
+            <div className="p-5 border-b border-slate-100 flex items-center justify-between gap-3 bg-slate-50">
+              <h3 className="font-bold text-slate-900 text-base truncate">Detail Barang</h3>
+              <button
+                type="button"
+                aria-label="Tutup modal"
+                onClick={() => setDetailItem(null)}
+                className="p-1 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-200 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 shrink-0"
+              >
+                <X aria-hidden="true" className="w-5 h-5" />
               </button>
             </div>
-            <div className="p-6 space-y-3 text-xs">
+            <div className="p-6 space-y-3 text-xs overflow-y-auto">
               <div>
                 <span className="text-slate-400 block">Kode Barang:</span>
-                <span className="font-mono font-bold text-emerald-700 text-sm">
+                <span className="font-mono tabular-nums font-bold text-emerald-700 text-sm">
                   {detailItem.code || `BRG-${detailItem.id}`}
                 </span>
               </div>
@@ -523,13 +617,14 @@ export const BarangPage: React.FC = () => {
               </div>
               <div>
                 <span className="text-slate-400 block">Stok Minimum:</span>
-                <span className="font-mono font-semibold text-slate-800">{detailItem.stokMinimum || 0}</span>
+                <span className="font-mono tabular-nums font-semibold text-slate-800">{detailItem.stokMinimum || 0}</span>
               </div>
             </div>
             <div className="p-4 border-t border-slate-100 bg-slate-50 flex justify-end">
               <button
+                type="button"
                 onClick={() => setDetailItem(null)}
-                className="px-4 py-2 bg-slate-800 text-white rounded-xl text-xs font-bold"
+                className="px-4 py-2 bg-slate-800 hover:bg-slate-900 text-white rounded-xl text-xs font-bold cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-500"
               >
                 Tutup
               </button>
@@ -540,33 +635,45 @@ export const BarangPage: React.FC = () => {
 
       {/* ================= MODAL EDIT BARANG ================= */}
       {editItem && (
-        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-md overflow-hidden animate-in fade-in zoom-in-95 duration-150">
-            <div className="p-5 border-b border-slate-100 flex items-center justify-between bg-slate-50">
-              <h3 className="font-bold text-slate-900 text-base">Edit Barang</h3>
-              <button onClick={() => setEditItem(null)} className="p-1 rounded-lg text-slate-400 hover:bg-slate-200">
-                <X className="w-5 h-5" />
+        <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-md max-h-[90vh] flex flex-col overflow-hidden">
+            <div className="p-5 border-b border-slate-100 flex items-center justify-between gap-3 bg-slate-50">
+              <h3 className="font-bold text-slate-900 text-base truncate">Edit Barang</h3>
+              <button
+                type="button"
+                aria-label="Tutup modal"
+                onClick={handleCloseEdit}
+                className="p-1 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-200 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500 shrink-0"
+              >
+                <X aria-hidden="true" className="w-5 h-5" />
               </button>
             </div>
-            <form onSubmit={handleSubmitEdit} className="p-6 space-y-4">
+            <form onSubmit={handleSubmitEdit} className="p-6 space-y-4 overflow-y-auto">
+              {(editError || updateMutation.isError) && (
+                <QueryErrorAlert
+                  title="Gagal memperbarui barang"
+                  error={editError || updateMutation.error}
+                />
+              )}
+
               <div>
                 <label className="block text-xs font-bold text-slate-600 uppercase mb-1">Nama Barang</label>
                 <input
                   type="text"
                   value={editName}
                   onChange={(e) => setEditName(e.target.value)}
-                  className="w-full border border-slate-200 rounded-xl p-2.5 text-xs font-semibold bg-white"
+                  className="w-full border border-slate-200 rounded-xl p-2.5 text-xs font-semibold bg-white focus:outline-none focus:ring-2 focus:ring-amber-500"
                   required
                 />
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-bold text-slate-600 uppercase mb-1">Jenis Komoditas</label>
                   <select
                     value={editJenisId}
                     onChange={(e) => setEditJenisId(e.target.value ? Number(e.target.value) : '')}
-                    className="w-full border border-slate-200 rounded-xl p-2.5 text-xs font-semibold bg-white"
+                    className="w-full border border-slate-200 rounded-xl p-2.5 text-xs font-semibold bg-white focus:outline-none focus:ring-2 focus:ring-amber-500"
                   >
                     <option value="">-- Pilih --</option>
                     {jenisData?.map((j: any) => (
@@ -579,7 +686,7 @@ export const BarangPage: React.FC = () => {
                   <select
                     value={editSatuanId}
                     onChange={(e) => setEditSatuanId(e.target.value ? Number(e.target.value) : '')}
-                    className="w-full border border-slate-200 rounded-xl p-2.5 text-xs font-semibold bg-white"
+                    className="w-full border border-slate-200 rounded-xl p-2.5 text-xs font-semibold bg-white focus:outline-none focus:ring-2 focus:ring-amber-500"
                   >
                     <option value="">-- Pilih --</option>
                     {satuansData?.map((s: any) => (
@@ -593,24 +700,33 @@ export const BarangPage: React.FC = () => {
                 <label className="block text-xs font-bold text-slate-600 uppercase mb-1">Stok Minimum Alert</label>
                 <input
                   type="number"
+                  min={0}
                   value={editStokMin}
-                  onChange={(e) => setEditStokMin(Number(e.target.value))}
-                  className="w-full border border-slate-200 rounded-xl p-2 text-xs font-mono bg-white"
+                  onChange={(e) => {
+                    const val = e.target.value.trim();
+                    if (val === '') {
+                      setEditStokMin(0);
+                      return;
+                    }
+                    const parsed = Number(val);
+                    if (Number.isFinite(parsed) && parsed >= 0) setEditStokMin(parsed);
+                  }}
+                  className="w-full border border-slate-200 rounded-xl p-2 text-xs font-mono tabular-nums bg-white focus:outline-none focus:ring-2 focus:ring-amber-500"
                 />
               </div>
 
               <div className="flex justify-end gap-3 pt-3 border-t border-slate-100">
                 <button
                   type="button"
-                  onClick={() => setEditItem(null)}
-                  className="px-4 py-2 border border-slate-200 text-slate-600 rounded-xl text-xs font-bold hover:bg-slate-100"
+                  onClick={handleCloseEdit}
+                  className="px-4 py-2 border border-slate-200 text-slate-600 rounded-xl text-xs font-bold hover:bg-slate-100 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-400"
                 >
                   Batal
                 </button>
                 <button
                   type="submit"
                   disabled={updateMutation.isPending}
-                  className="px-5 py-2 bg-amber-600 hover:bg-amber-700 text-white rounded-xl text-xs font-bold shadow-md"
+                  className="px-5 py-2 bg-amber-600 hover:bg-amber-700 disabled:opacity-50 text-white rounded-xl text-xs font-bold shadow-md cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500 focus-visible:ring-offset-2"
                 >
                   {updateMutation.isPending ? 'Menyimpan...' : 'Perbarui Barang'}
                 </button>
@@ -622,26 +738,35 @@ export const BarangPage: React.FC = () => {
 
       {/* ================= MODAL HAPUS BARANG ================= */}
       {deleteItem && (
-        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-sm overflow-hidden p-6 text-center animate-in fade-in zoom-in-95 duration-150">
+        <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-sm overflow-hidden p-6 text-center">
             <div className="w-12 h-12 rounded-full bg-rose-100 text-rose-600 flex items-center justify-center mx-auto mb-3">
-              <AlertTriangle className="w-6 h-6" />
+              <AlertTriangle aria-hidden="true" className="w-6 h-6" />
             </div>
             <h4 className="font-bold text-slate-900 text-base">Hapus Barang Ini?</h4>
             <p className="text-xs text-slate-500 mt-1">
               Barang <strong>{deleteItem.name}</strong> akan di-nonaktifkan (Soft Delete).
             </p>
+            {deleteMutation.isError && (
+              <QueryErrorAlert
+                title="Gagal menghapus barang"
+                error={deleteMutation.error}
+                className="mt-4 text-left"
+              />
+            )}
             <div className="flex justify-center gap-3 mt-6">
               <button
-                onClick={() => setDeleteItem(null)}
-                className="px-4 py-2 border border-slate-200 text-slate-600 rounded-xl text-xs font-bold hover:bg-slate-100"
+                type="button"
+                onClick={handleCloseDelete}
+                className="px-4 py-2 border border-slate-200 text-slate-600 rounded-xl text-xs font-bold hover:bg-slate-100 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-400"
               >
                 Batal
               </button>
               <button
+                type="button"
                 onClick={() => deleteMutation.mutate(Number(deleteItem.id))}
                 disabled={deleteMutation.isPending}
-                className="px-5 py-2 bg-rose-600 hover:bg-rose-700 text-white rounded-xl text-xs font-bold shadow-md"
+                className="px-5 py-2 bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white rounded-xl text-xs font-bold shadow-md cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500 focus-visible:ring-offset-2"
               >
                 {deleteMutation.isPending ? 'Menghapus...' : 'Ya, Hapus'}
               </button>

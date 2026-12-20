@@ -2,15 +2,14 @@ import React, { useState, useMemo } from 'react';
 import { Link } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { apiClient } from '../../lib/api-client';
-import { useAuthStore, isAdminOrManager } from '../../stores/auth.store';
 import { formatRupiah, formatDateIndo } from '../../lib/export-utils';
 import { SearchableBarangSelect } from '../../components/SearchableBarangSelect';
 import { Pagination } from '../../components/Pagination';
+import { QueryErrorAlert } from '../../components/QueryErrorAlert';
 import {
   SlidersHorizontal,
   RotateCcw,
   Search,
-  Calendar,
   AlertTriangle,
   CheckCircle2,
   Boxes,
@@ -22,9 +21,6 @@ import {
   X,
   Eye,
   ShieldAlert,
-  ArrowRight,
-  TrendingDown,
-  TrendingUp,
   FileCheck,
   History,
   ClipboardCheck,
@@ -56,7 +52,6 @@ interface OpnameRecord {
 
 export const PenyesuaianStokPage: React.FC = () => {
   const queryClient = useQueryClient();
-  const { user } = useAuthStore();
   const todayStr = new Date().toISOString().slice(0, 10);
 
   // Tab View: 'PENYESUAIAN' | 'ROLLBACK'
@@ -90,7 +85,13 @@ export const PenyesuaianStokPage: React.FC = () => {
   const [viewJournalOpname, setViewJournalOpname] = useState<OpnameRecord | null>(null);
 
   // 1. Fetch All Master Barangs
-  const { data: barangsData } = useQuery({
+  const {
+    data: barangsData,
+    isLoading: isLoadingBarangs,
+    isError: isErrorBarangs,
+    error: errorBarangs,
+    refetch: refetchBarangs,
+  } = useQuery({
     queryKey: ['masterBarangsAll'],
     queryFn: async () => {
       const res: any = await apiClient.get('/master/barangs?limit=1000');
@@ -98,8 +99,14 @@ export const PenyesuaianStokPage: React.FC = () => {
     },
   });
 
-  // 2. Fetch Real-Time Stock Summary per Barang
-  const { data: stockSummaryData, isLoading: isLoadingStock } = useQuery({
+  // 2. Fetch Stock Summary per Barang
+  const {
+    data: stockSummaryData,
+    isLoading: isLoadingStock,
+    isError: isErrorStock,
+    error: errorStock,
+    refetch: refetchStock,
+  } = useQuery({
     queryKey: ['inventoryStockSummary'],
     queryFn: async () => {
       const res: any = await apiClient.get('/inventory/summary');
@@ -107,13 +114,16 @@ export const PenyesuaianStokPage: React.FC = () => {
     },
   });
 
-  // Filter barangs by selected commodity
-  const filteredBarangs = useMemo(() => {
+  const allBarangsList = useMemo(() => {
     if (!barangsData) return [];
-    const list = Array.isArray(barangsData)
+    return Array.isArray(barangsData)
       ? barangsData
       : (barangsData as any)?.data || (barangsData as any)?.items || [];
-    return list.filter((b: any) => {
+  }, [barangsData]);
+
+  // Filter barangs by selected commodity
+  const filteredBarangs = useMemo(() => {
+    return allBarangsList.filter((b: any) => {
       if (formKomoditas === 'ALL') return true;
       const jName = (b.jenis?.name || '').toLowerCase();
       const bName = (b.name || '').toLowerCase();
@@ -131,7 +141,7 @@ export const PenyesuaianStokPage: React.FC = () => {
       }
       return true;
     });
-  }, [barangsData, formKomoditas]);
+  }, [allBarangsList, formKomoditas]);
 
   const stockSummaryList = useMemo(() => {
     if (!stockSummaryData) return [];
@@ -144,23 +154,21 @@ export const PenyesuaianStokPage: React.FC = () => {
 
   // Selected Barang Object & Current Stock
   const selectedBarangObj = useMemo(() => {
-    if (!selectedBarangId || !barangsData) return null;
-    const list = Array.isArray(barangsData)
-      ? barangsData
-      : (barangsData as any)?.data || (barangsData as any)?.items || [];
-    return list.find((b: any) => String(b.id) === String(selectedBarangId)) || null;
-  }, [selectedBarangId, barangsData]);
+    if (!selectedBarangId) return null;
+    return allBarangsList.find((b: any) => String(b.id) === String(selectedBarangId)) || null;
+  }, [selectedBarangId, allBarangsList]);
 
   const currentSystemStock = useMemo(() => {
-    if (!selectedBarangId || !stockSummaryData) return 0;
-    const list = Array.isArray(stockSummaryData)
-      ? stockSummaryData
-      : Array.isArray((stockSummaryData as any)?.data)
-      ? (stockSummaryData as any).data
-      : (stockSummaryData as any)?.items || [];
-    const found = list.find((s: any) => String(s.id || s.barangId) === String(selectedBarangId));
+    if (!selectedBarangId || isErrorStock) return 0;
+    const found = stockSummaryList.find((s: any) => String(s.id || s.barangId) === String(selectedBarangId));
     return found ? Number(found.totalStok ?? found.qtySisa ?? found.totalSisa ?? found.totalQty ?? 0) : 0;
-  }, [selectedBarangId, stockSummaryData]);
+  }, [selectedBarangId, stockSummaryList, isErrorStock]);
+
+  const positiveStockCount = useMemo(() => {
+    return stockSummaryList.filter(
+      (s: any) => Number(s.totalStok ?? s.qtySisa ?? s.totalSisa ?? s.totalQty ?? 0) > 0,
+    ).length;
+  }, [stockSummaryList]);
 
   const satuanName = selectedBarangObj?.satuan?.name || 'unit';
 
@@ -173,7 +181,13 @@ export const PenyesuaianStokPage: React.FC = () => {
   }, [stokFisikBaru, currentSystemStock]);
 
   // 3. Fetch Opnames for Rollback & History with Server-Side Pagination
-  const { data: opnameResponse, isLoading: isLoadingOpname, refetch: refetchOpnames } = useQuery({
+  const {
+    data: opnameResponse,
+    isLoading: isLoadingOpname,
+    isError: isErrorOpnames,
+    error: errorOpnames,
+    refetch: refetchOpnames,
+  } = useQuery({
     queryKey: ['opnameListForRollback', rollbackKomoditas, rollbackTipe, rollbackStartDate, rollbackEndDate, rollbackSearch, page, limit],
     queryFn: async () => {
       let url = `/inventory/opname?page=${page}&limit=${limit}`;
@@ -249,12 +263,16 @@ export const PenyesuaianStokPage: React.FC = () => {
 
   const handleSubmitPenyesuaian = (e: React.FormEvent) => {
     e.preventDefault();
+    if (isErrorStock || isLoadingStock) {
+      setAlertError('Data stok sistem belum tersedia. Muat ulang data stok terlebih dahulu sebelum menyimpan penyesuaian.');
+      return;
+    }
     if (!selectedBarangId) {
-      alert('Silakan pilih barang terlebih dahulu.');
+      setAlertError('Silakan pilih barang terlebih dahulu.');
       return;
     }
     if (stokFisikBaru === '' || isNaN(Number(stokFisikBaru))) {
-      alert('Silakan masukkan jumlah stok fisik baru yang valid.');
+      setAlertError('Silakan masukkan jumlah stok fisik baru yang valid.');
       return;
     }
     const valFisik = Number(stokFisikBaru);
@@ -264,7 +282,7 @@ export const PenyesuaianStokPage: React.FC = () => {
       `- Stok Saat Ini: ${currentSystemStock} ${satuanName}\n` +
       `- Stok Fisik Baru: ${valFisik} ${satuanName}\n` +
       `- Selisih: ${selisih > 0 ? '+' : ''}${selisih} ${satuanName}\n\n` +
-      `⚠️ Penyesuaian ini TIDAK akan membuat jurnal akuntansi sehingga Laporan Aset dan Laba Rugi tetap terjaga.\n\n` +
+      `Catatan: Penyesuaian ini TIDAK membuat jurnal akuntansi sehingga Laporan Aset dan Laba Rugi tidak berubah.\n\n` +
       `Apakah Anda yakin ingin melanjutkan?`;
 
     if (window.confirm(confirmMsg)) {
@@ -288,78 +306,90 @@ export const PenyesuaianStokPage: React.FC = () => {
 
   return (
     <div className="p-4 sm:p-6 space-y-6 max-w-7xl mx-auto">
-      {/* Header Banner */}
-      <div className="bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900 rounded-2xl p-6 text-white shadow-xl relative overflow-hidden">
-        <div className="absolute top-0 right-0 -mt-6 -mr-6 w-56 h-56 bg-indigo-500/10 rounded-full blur-3xl pointer-events-none" />
-        <div className="relative z-10 flex flex-col md:flex-row md:items-center justify-between gap-4">
-          <div>
-            <div className="flex items-center space-x-3 mb-2">
-              <span className="p-2.5 bg-indigo-600/30 border border-indigo-400/30 rounded-xl text-indigo-300">
-                <SlidersHorizontal className="w-6 h-6" />
+      {/* Header Operational */}
+      <div className="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 shadow-sm flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+        <div className="flex items-start gap-3.5 min-w-0">
+          <span className="p-2.5 bg-indigo-50 border border-indigo-200 rounded-xl text-indigo-700 shrink-0">
+            <SlidersHorizontal aria-hidden="true" className="w-6 h-6" />
+          </span>
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-slate-900">
+                Penyesuaian Stok &amp; Rollback Opname
+              </h1>
+              <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-rose-50 text-rose-700 border border-rose-200">
+                Khusus Admin
               </span>
-              <div>
-                <div className="flex items-center space-x-2">
-                  <h1 className="text-xl sm:text-2xl font-bold tracking-tight">Penyesuaian Stok & Safe Rollback</h1>
-                  <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-rose-500/20 text-rose-300 border border-rose-500/30">
-                    Khusus Admin
-                  </span>
-                </div>
-                <p className="text-xs sm:text-sm text-slate-300 mt-0.5">
-                  Koreksi kuantitas stok fisik gudang non-jurnal & pencabutan transaksi opname keliru secara aman.
-                </p>
-              </div>
             </div>
+            <p className="text-xs sm:text-sm text-slate-500 mt-1">
+              Koreksi kuantitas stok fisik gudang tanpa jurnal dan pembatalan transaksi opname.
+            </p>
           </div>
+        </div>
 
-          {/* Tab Switcher */}
-          <div className="flex bg-slate-800/80 p-1.5 rounded-xl border border-slate-700/60 shadow-inner">
-            <button
-              onClick={() => { setActiveTab('PENYESUAIAN'); setAlertSuccess(null); setAlertError(null); }}
-              className={`flex items-center space-x-2 px-4 py-2 rounded-lg text-xs sm:text-sm font-semibold transition-all ${
-                activeTab === 'PENYESUAIAN'
-                  ? 'bg-indigo-600 text-white shadow-md'
-                  : 'text-slate-400 hover:text-white hover:bg-slate-700/50'
-              }`}
-            >
-              <SlidersHorizontal className="w-4 h-4" />
-              <span>Form Penyesuaian</span>
-            </button>
-            <button
-              onClick={() => { setActiveTab('ROLLBACK'); setAlertSuccess(null); setAlertError(null); }}
-              className={`flex items-center space-x-2 px-4 py-2 rounded-lg text-xs sm:text-sm font-semibold transition-all ${
-                activeTab === 'ROLLBACK'
-                  ? 'bg-indigo-600 text-white shadow-md'
-                  : 'text-slate-400 hover:text-white hover:bg-slate-700/50'
-              }`}
-            >
-              <History className="w-4 h-4" />
-              <span>Riwayat Penyesuaian & Opname ({opnameList?.length || 0})</span>
-            </button>
-          </div>
+        {/* Tab Switcher */}
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={() => { setActiveTab('PENYESUAIAN'); setAlertSuccess(null); setAlertError(null); }}
+            className={`flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs sm:text-sm font-semibold transition-colors cursor-pointer ${
+              activeTab === 'PENYESUAIAN'
+                ? 'bg-slate-900 text-white shadow-sm'
+                : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+            }`}
+          >
+            <SlidersHorizontal aria-hidden="true" className="w-4 h-4 shrink-0" />
+            <span>Form Penyesuaian</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => { setActiveTab('ROLLBACK'); setAlertSuccess(null); setAlertError(null); }}
+            className={`flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs sm:text-sm font-semibold transition-colors cursor-pointer ${
+              activeTab === 'ROLLBACK'
+                ? 'bg-indigo-600 text-white shadow-sm'
+                : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+            }`}
+          >
+            <History aria-hidden="true" className="w-4 h-4 shrink-0" />
+            <span className="tabular-nums">
+              Riwayat Penyesuaian &amp; Opname
+              {!isErrorOpnames && opnameResponse ? ` (${meta.total})` : ''}
+            </span>
+          </button>
         </div>
       </div>
 
       {/* Alert Banners */}
       {alertSuccess && (
-        <div className="p-4 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 flex items-start justify-between animate-fadeIn shadow-sm">
-          <div className="flex items-center space-x-3">
-            <CheckCircle2 className="w-5 h-5 text-emerald-600 flex-shrink-0" />
-            <p className="text-sm font-medium">{alertSuccess}</p>
+        <div role="status" className="p-4 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 flex items-start justify-between gap-3 shadow-sm">
+          <div className="flex items-center gap-3 min-w-0">
+            <CheckCircle2 aria-hidden="true" className="w-5 h-5 text-emerald-600 shrink-0" />
+            <p className="text-sm font-medium break-words">{alertSuccess}</p>
           </div>
-          <button onClick={() => setAlertSuccess(null)} className="text-emerald-500 hover:text-emerald-700">
-            <X className="w-4 h-4" />
+          <button
+            type="button"
+            aria-label="Tutup notifikasi sukses"
+            onClick={() => setAlertSuccess(null)}
+            className="text-emerald-600 hover:text-emerald-800 p-1 rounded-lg shrink-0 cursor-pointer"
+          >
+            <X aria-hidden="true" className="w-4 h-4" />
           </button>
         </div>
       )}
 
       {alertError && (
-        <div className="p-4 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 flex items-start justify-between animate-fadeIn shadow-sm">
-          <div className="flex items-center space-x-3">
-            <AlertTriangle className="w-5 h-5 text-rose-600 flex-shrink-0" />
-            <p className="text-sm font-medium">{alertError}</p>
+        <div role="alert" className="p-4 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 flex items-start justify-between gap-3 shadow-sm">
+          <div className="flex items-center gap-3 min-w-0">
+            <AlertTriangle aria-hidden="true" className="w-5 h-5 text-rose-600 shrink-0" />
+            <p className="text-sm font-medium break-words">{alertError}</p>
           </div>
-          <button onClick={() => setAlertError(null)} className="text-rose-500 hover:text-rose-700">
-            <X className="w-4 h-4" />
+          <button
+            type="button"
+            aria-label="Tutup pesan error"
+            onClick={() => setAlertError(null)}
+            className="text-rose-600 hover:text-rose-800 p-1 rounded-lg shrink-0 cursor-pointer"
+          >
+            <X aria-hidden="true" className="w-4 h-4" />
           </button>
         </div>
       )}
@@ -368,219 +398,242 @@ export const PenyesuaianStokPage: React.FC = () => {
       {/* TAB 1: PENYESUAIAN STOK FISIK NON-JURNAL                                   */}
       {/* ========================================================================= */}
       {activeTab === 'PENYESUAIAN' && (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-          {/* Form Card */}
-          <div className="lg:col-span-7 bg-white rounded-2xl border border-slate-200/80 shadow-sm p-6 space-y-6">
-            <div className="flex items-center justify-between border-b border-slate-100 pb-4">
-              <div>
-                <h2 className="text-base font-bold text-slate-800 flex items-center space-x-2">
-                  <SlidersHorizontal className="w-4 h-4 text-indigo-600" />
-                  <span>Form Penyesuaian Kuantitas Fisik</span>
-                </h2>
-                <p className="text-xs text-slate-500 mt-0.5">
-                  Update kuantitas batch fisik tanpa memotong/menambah saldo akun di Laporan Aset.
-                </p>
-              </div>
-              <span className="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-amber-50 text-amber-700 border border-amber-200 inline-flex items-center space-x-1">
-                <span>Mode: Bebas Jurnal</span>
-              </span>
-            </div>
+        <div className="space-y-4">
+          {isErrorBarangs && (
+            <QueryErrorAlert title="Gagal memuat daftar barang" error={errorBarangs} onRetry={refetchBarangs} />
+          )}
+          {isErrorStock && (
+            <QueryErrorAlert title="Gagal memuat ringkasan stok gudang" error={errorStock} onRetry={refetchStock} />
+          )}
 
-            <form onSubmit={handleSubmitPenyesuaian} className="space-y-4">
-              {/* Filter Komoditas */}
-              <div>
-                <label className="block text-xs font-semibold text-slate-600 mb-1.5">Pilih Kategori Komoditas</label>
-                <div className="grid grid-cols-5 gap-2">
-                  {(['ALL', 'TELUR', 'PAKAN', 'OBAT', 'TRAY'] as const).map((kom) => (
-                    <button
-                      key={kom}
-                      type="button"
-                      onClick={() => { setFormKomoditas(kom); setSelectedBarangId(''); }}
-                      className={`py-2 px-2 rounded-xl text-xs font-semibold border transition-all text-center flex flex-col items-center justify-center space-y-1 ${
-                        formKomoditas === kom
-                          ? 'bg-indigo-50 border-indigo-500 text-indigo-700 shadow-sm'
-                          : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
-                      }`}
-                    >
-                      {kom === 'ALL' && <Boxes className="w-3.5 h-3.5" />}
-                      {kom === 'TELUR' && <Egg className="w-3.5 h-3.5 text-amber-500" />}
-                      {kom === 'PAKAN' && <Wheat className="w-3.5 h-3.5 text-orange-500" />}
-                      {kom === 'OBAT' && <Pill className="w-3.5 h-3.5 text-emerald-500" />}
-                      {kom === 'TRAY' && <Layers className="w-3.5 h-3.5 text-blue-500" />}
-                      <span>{kom === 'ALL' ? 'Semua' : kom}</span>
-                    </button>
-                  ))}
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+            {/* Form Card */}
+            <div className="lg:col-span-7 bg-white rounded-2xl border border-slate-200 shadow-sm p-6 space-y-6 min-w-0">
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4">
+                <div className="min-w-0">
+                  <h2 className="text-base font-bold text-slate-800 flex items-center gap-2">
+                    <SlidersHorizontal aria-hidden="true" className="w-4 h-4 text-indigo-600 shrink-0" />
+                    <span>Form Penyesuaian Kuantitas Fisik</span>
+                  </h2>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    Update kuantitas batch fisik tanpa mengubah saldo akun di Laporan Aset.
+                  </p>
                 </div>
+                <span className="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-amber-50 text-amber-800 border border-amber-200 inline-flex items-center shrink-0">
+                  <span>Mode: Non-Jurnal</span>
+                </span>
               </div>
 
-              {/* Dropdown Barang Searchable */}
-              <div>
-                <SearchableBarangSelect
-                  barangs={filteredBarangs}
-                  value={selectedBarangId}
-                  onChange={(id) => setSelectedBarangId(id)}
-                  stockItems={stockSummaryList}
-                  label="Nama Barang"
-                  placeholder="🔍 Ketik atau cari nama / kode barang..."
-                  required
-                />
-              </div>
-
-              {/* Status Barang Terpilih */}
-              {selectedBarangObj && (
-                <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-3">
-                  <div className="flex items-center justify-between">
-                    <div>
-                      <p className="text-xs text-slate-400 uppercase font-bold tracking-wider">Barang Dipilih</p>
-                      <p className="text-sm font-bold text-slate-800">{selectedBarangObj.name}</p>
-                    </div>
-                    <div className="text-right">
-                      <p className="text-xs text-slate-400 uppercase font-bold tracking-wider">Stok Sistem Saat Ini</p>
-                      <p className="text-base font-extrabold text-indigo-600 font-mono">
-                        {isLoadingStock ? '...' : currentSystemStock.toLocaleString('id-ID')} {satuanName}
-                      </p>
-                    </div>
+              <form onSubmit={handleSubmitPenyesuaian} className="space-y-4">
+                {/* Filter Komoditas */}
+                <div>
+                  <label className="block text-xs font-semibold text-slate-600 mb-1.5">Pilih Kategori Komoditas</label>
+                  <div className="grid grid-cols-3 sm:grid-cols-5 gap-2">
+                    {(['ALL', 'TELUR', 'PAKAN', 'OBAT', 'TRAY'] as const).map((kom) => (
+                      <button
+                        key={kom}
+                        type="button"
+                        onClick={() => { setFormKomoditas(kom); setSelectedBarangId(''); }}
+                        className={`py-2 px-2 rounded-xl text-xs font-semibold border transition-colors text-center flex flex-col items-center justify-center gap-1 cursor-pointer ${
+                          formKomoditas === kom
+                            ? 'bg-indigo-50 border-indigo-500 text-indigo-700 shadow-sm'
+                            : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
+                        }`}
+                      >
+                        {kom === 'ALL' && <Boxes aria-hidden="true" className="w-3.5 h-3.5" />}
+                        {kom === 'TELUR' && <Egg aria-hidden="true" className="w-3.5 h-3.5 text-amber-500" />}
+                        {kom === 'PAKAN' && <Wheat aria-hidden="true" className="w-3.5 h-3.5 text-orange-500" />}
+                        {kom === 'OBAT' && <Pill aria-hidden="true" className="w-3.5 h-3.5 text-emerald-500" />}
+                        {kom === 'TRAY' && <Layers aria-hidden="true" className="w-3.5 h-3.5 text-blue-500" />}
+                        <span>{kom === 'ALL' ? 'Semua' : kom}</span>
+                      </button>
+                    ))}
                   </div>
+                </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-slate-200/80">
-                    <div>
-                      <label className="block text-xs font-bold text-slate-700 mb-1">
-                        Stok Fisik Gudang Baru <span className="text-rose-500">*</span>
-                      </label>
-                      <div className="relative">
-                        <input
-                          type="number"
-                          step="any"
-                          value={stokFisikBaru}
-                          onChange={(e) => setStokFisikBaru(e.target.value)}
-                          placeholder="Contoh: 10425"
-                          className="w-full text-sm font-mono font-bold border border-slate-300 rounded-xl p-2.5 pr-14 focus:outline-none focus:ring-2 focus:ring-indigo-500 bg-white"
-                          required
-                        />
-                        <span className="absolute right-3 top-2.5 text-xs text-slate-400 font-bold">{satuanName}</span>
+                {/* Dropdown Barang Searchable */}
+                <div>
+                  <SearchableBarangSelect
+                    barangs={filteredBarangs}
+                    value={selectedBarangId}
+                    onChange={(id) => setSelectedBarangId(id)}
+                    stockItems={stockSummaryList}
+                    label="Nama Barang"
+                    placeholder="Ketik atau cari nama / kode barang..."
+                    required
+                  />
+                </div>
+
+                {/* Status Barang Terpilih */}
+                {selectedBarangObj && (
+                  <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div className="min-w-0">
+                        <p className="text-xs text-slate-500 uppercase font-bold tracking-wider">Barang Dipilih</p>
+                        <p className="text-sm font-bold text-slate-800 break-words">{selectedBarangObj.name}</p>
                       </div>
-                    </div>
-
-                    <div>
-                      <label className="block text-xs font-bold text-slate-700 mb-1">Kalkulasi Selisih</label>
-                      <div className={`p-2.5 rounded-xl border text-sm font-mono font-bold flex items-center justify-between ${
-                        calculatedSelisih === null
-                          ? 'bg-slate-100 border-slate-200 text-slate-400'
-                          : calculatedSelisih < 0
-                          ? 'bg-rose-50 border-rose-200 text-rose-700'
-                          : calculatedSelisih > 0
-                          ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
-                          : 'bg-blue-50 border-blue-200 text-blue-700'
-                      }`}>
-                        <span>
-                          {calculatedSelisih === null
+                      <div className="text-right shrink-0">
+                        <p className="text-xs text-slate-500 uppercase font-bold tracking-wider">Stok Sistem Saat Ini</p>
+                        <p className="text-base font-extrabold text-indigo-700 font-mono tabular-nums">
+                          {isLoadingStock
+                            ? '...'
+                            : isErrorStock
                             ? '-'
-                            : `${calculatedSelisih > 0 ? '+' : ''}${calculatedSelisih.toLocaleString('id-ID')} ${satuanName}`}
-                        </span>
-                        {calculatedSelisih !== null && (
-                          <span className="text-[10px] font-sans px-2 py-0.5 rounded-md uppercase font-extrabold tracking-wider bg-white/80 border border-current">
-                            {calculatedSelisih < 0 ? 'Potong Batch' : calculatedSelisih > 0 ? 'Tambah Batch' : 'Sama'}
+                            : `${currentSystemStock.toLocaleString('id-ID')} ${satuanName}`}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-slate-200/80">
+                      <div>
+                        <label className="block text-xs font-bold text-slate-700 mb-1">
+                          Stok Fisik Gudang Baru <span className="text-rose-500">*</span>
+                        </label>
+                        <div className="relative">
+                          <input
+                            type="number"
+                            step="any"
+                            value={stokFisikBaru}
+                            onChange={(e) => setStokFisikBaru(e.target.value)}
+                            placeholder="Contoh: 10425"
+                            className="w-full text-sm font-mono tabular-nums font-bold border border-slate-300 rounded-xl p-2.5 pr-14 focus:outline-none focus:ring-2 focus:ring-indigo-500 bg-white"
+                            required
+                          />
+                          <span className="absolute right-3 top-2.5 text-xs text-slate-500 font-bold">{satuanName}</span>
+                        </div>
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-bold text-slate-700 mb-1">Kalkulasi Selisih</label>
+                        <div className={`p-2.5 rounded-xl border text-sm font-mono tabular-nums font-bold flex items-center justify-between gap-2 ${
+                          isErrorStock || calculatedSelisih === null
+                            ? 'bg-slate-100 border-slate-200 text-slate-500'
+                            : calculatedSelisih < 0
+                            ? 'bg-rose-50 border-rose-200 text-rose-700'
+                            : calculatedSelisih > 0
+                            ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
+                            : 'bg-blue-50 border-blue-200 text-blue-700'
+                        }`}>
+                          <span>
+                            {isErrorStock || calculatedSelisih === null
+                              ? '-'
+                              : `${calculatedSelisih > 0 ? '+' : ''}${calculatedSelisih.toLocaleString('id-ID')} ${satuanName}`}
                           </span>
-                        )}
+                          {!isErrorStock && calculatedSelisih !== null && (
+                            <span className="text-[10px] font-sans px-2 py-0.5 rounded-md uppercase font-extrabold tracking-wider bg-white/80 border border-current shrink-0">
+                              {calculatedSelisih < 0 ? 'Potong Batch' : calculatedSelisih > 0 ? 'Tambah Batch' : 'Sama'}
+                            </span>
+                          )}
+                        </div>
                       </div>
                     </div>
                   </div>
-                </div>
-              )}
-
-              {/* Tanggal & Keterangan */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-semibold text-slate-600 mb-1">Tanggal Penyesuaian</label>
-                  <input
-                    type="date"
-                    value={tanggal}
-                    onChange={(e) => setTanggal(e.target.value)}
-                    className="w-full text-sm border border-slate-200 rounded-xl p-2.5 bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold text-slate-600 mb-1">Alasan / Keterangan</label>
-                  <input
-                    type="text"
-                    value={keterangan}
-                    onChange={(e) => setKeterangan(e.target.value)}
-                    placeholder="Misal: Koreksi fisik awal, sinkronisasi stok riil"
-                    className="w-full text-sm border border-slate-200 rounded-xl p-2.5 bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                  />
-                </div>
-              </div>
-
-              {/* Warning Box */}
-              <div className="p-3.5 rounded-xl bg-blue-50 border border-blue-200 text-blue-900 text-xs flex items-start space-x-2.5">
-                <Info className="w-4 h-4 text-blue-600 mt-0.5 flex-shrink-0" />
-                <div className="space-y-1 leading-relaxed">
-                  <span className="font-bold">Keamanan Akuntansi Terjamin:</span> Penyesuaian ini secara internal memperbarui kuantitas batch fisik (`stok_batches`) via FIFO tanpa memposting debit/kredit ke akun Persediaan atau Beban. Laporan Aset dan Laba Rugi tidak akan terdistorsi.
-                </div>
-              </div>
-
-              {/* Submit Button */}
-              <button
-                type="submit"
-                disabled={penyesuaianMutation.isPending || !selectedBarangId || stokFisikBaru === ''}
-                className="w-full py-3 px-4 rounded-xl font-bold text-sm text-white bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 disabled:cursor-not-allowed shadow-md transition-all flex items-center justify-center space-x-2"
-              >
-                {penyesuaianMutation.isPending ? (
-                  <>
-                    <RefreshCw className="w-4 h-4 animate-spin" />
-                    <span>Menerapkan Penyesuaian...</span>
-                  </>
-                ) : (
-                  <>
-                    <FileCheck className="w-4 h-4" />
-                    <span>Terapkan Penyesuaian Fisik (Non-Jurnal)</span>
-                  </>
                 )}
-              </button>
-            </form>
-          </div>
 
-          {/* Side Info & Recent Adjustments */}
-          <div className="lg:col-span-5 space-y-6">
-            {/* Guide Card */}
-            <div className="bg-white rounded-2xl border border-slate-200/80 shadow-sm p-5 space-y-3">
-              <h3 className="text-sm font-bold text-slate-800 flex items-center space-x-2">
-                <Info className="w-4 h-4 text-indigo-600" />
-                <span>Kapan Menggunakan Fitur Ini?</span>
-              </h3>
-              <ul className="text-xs text-slate-600 space-y-2 leading-relaxed">
-                <li className="flex items-start space-x-2">
-                  <span className="text-emerald-500 font-bold">✓</span>
-                  <span><strong>Sinkronisasi Awal:</strong> Ketika angka sistem terbaca puluhan ton/ribu unit akibat import batch historis, dan Anda ingin menyamakan langsung ke angka fisik gudang.</span>
-                </li>
-                <li className="flex items-start space-x-2">
-                  <span className="text-emerald-500 font-bold">✓</span>
-                  <span><strong>Koreksi Non-Komersial:</strong> Koreksi fisik gudang yang tidak ingin dicatat sebagai kerugian operasional (beban) di Laporan Keuangan.</span>
-                </li>
-                <li className="flex items-start space-x-2">
-                  <span className="text-amber-500 font-bold">⚠️</span>
-                  <span><strong>Jika Memang Susut Operasional Harian:</strong> Gunakan menu reguler <em>Stok Opname</em> agar susut/bentes tercatat ke jurnal akuntansi resmi.</span>
-                </li>
-              </ul>
+                {/* Tanggal & Keterangan */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-600 mb-1">Tanggal Penyesuaian</label>
+                    <input
+                      type="date"
+                      value={tanggal}
+                      onChange={(e) => setTanggal(e.target.value)}
+                      className="w-full text-sm border border-slate-200 rounded-xl p-2.5 bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-600 mb-1">Alasan / Keterangan</label>
+                    <input
+                      type="text"
+                      value={keterangan}
+                      onChange={(e) => setKeterangan(e.target.value)}
+                      placeholder="Misal: Koreksi fisik awal, sinkronisasi stok riil"
+                      className="w-full text-sm border border-slate-200 rounded-xl p-2.5 bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                    />
+                  </div>
+                </div>
+
+                {/* Accounting Info Box */}
+                <div className="p-3.5 rounded-xl bg-blue-50 border border-blue-200 text-blue-900 text-xs flex items-start gap-2.5">
+                  <Info aria-hidden="true" className="w-4 h-4 text-blue-600 mt-0.5 shrink-0" />
+                  <div className="space-y-1 leading-relaxed min-w-0">
+                    <span className="font-bold">Catatan Dampak Akuntansi:</span> Penyesuaian ini memperbarui kuantitas batch fisik (<code>stok_batches</code>) dengan metode FIFO tanpa memposting debit/kredit ke akun Persediaan atau Beban, sehingga Laporan Aset dan Laba Rugi tidak berubah.
+                  </div>
+                </div>
+
+                {/* Submit Button */}
+                <button
+                  type="submit"
+                  disabled={penyesuaianMutation.isPending || !selectedBarangId || stokFisikBaru === '' || isErrorStock || isLoadingStock}
+                  className="w-full py-3 px-4 rounded-xl font-bold text-sm text-white bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 disabled:cursor-not-allowed shadow-sm transition-colors flex items-center justify-center gap-2 cursor-pointer"
+                >
+                  {penyesuaianMutation.isPending ? (
+                    <>
+                      <RefreshCw aria-hidden="true" className="w-4 h-4 animate-spin" />
+                      <span>Menerapkan Penyesuaian...</span>
+                    </>
+                  ) : (
+                    <>
+                      <FileCheck aria-hidden="true" className="w-4 h-4" />
+                      <span>Terapkan Penyesuaian Fisik (Non-Jurnal)</span>
+                    </>
+                  )}
+                </button>
+              </form>
             </div>
 
-            {/* Quick Status Stok Komoditas */}
-            <div className="bg-white rounded-2xl border border-slate-200/80 shadow-sm p-5 space-y-3">
-              <h3 className="text-sm font-bold text-slate-800 flex items-center space-x-2">
-                <Boxes className="w-4 h-4 text-indigo-600" />
-                <span>Ringkasan Stok Aktif (Sistem Saat Ini)</span>
-              </h3>
-              <div className="grid grid-cols-2 gap-2 text-xs">
-                <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200">
-                  <span className="text-slate-400 block font-semibold text-[10px]">TOTAL PRODUK AKTIF</span>
-                  <span className="text-base font-extrabold text-slate-800 font-mono">
-                    {barangsData?.length || 0} Barang
-                  </span>
-                </div>
-                <div className="p-2.5 rounded-xl bg-emerald-50 border border-emerald-200">
-                  <span className="text-emerald-600 block font-semibold text-[10px]">STATUS LAPORAN ASET</span>
-                  <span className="text-base font-extrabold text-emerald-700">100% Positif</span>
+            {/* Side Info & Recent Adjustments */}
+            <div className="lg:col-span-5 space-y-6 min-w-0">
+              {/* Guide Card */}
+              <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-5 space-y-3">
+                <h3 className="text-sm font-bold text-slate-800 flex items-center gap-2">
+                  <Info aria-hidden="true" className="w-4 h-4 text-indigo-600 shrink-0" />
+                  <span>Kapan Menggunakan Fitur Ini?</span>
+                </h3>
+                <ul className="text-xs text-slate-600 space-y-2.5 leading-relaxed">
+                  <li className="flex items-start gap-2">
+                    <CheckCircle2 aria-hidden="true" className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+                    <span><strong>Sinkronisasi Awal:</strong> Menyamakan angka sistem hasil import batch historis langsung ke jumlah fisik gudang saat ini.</span>
+                  </li>
+                  <li className="flex items-start gap-2">
+                    <CheckCircle2 aria-hidden="true" className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+                    <span><strong>Koreksi Non-Komersial:</strong> Koreksi kuantitas gudang yang tidak perlu dicatat sebagai beban operasional di Laporan Keuangan.</span>
+                  </li>
+                  <li className="flex items-start gap-2">
+                    <AlertTriangle aria-hidden="true" className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                    <span><strong>Susut Operasional Harian:</strong> Gunakan menu reguler <em>Stok Opname</em> agar susut atau bentes tercatat ke jurnal akuntansi resmi.</span>
+                  </li>
+                </ul>
+              </div>
+
+              {/* Quick Status Stok Komoditas */}
+              <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-5 space-y-3">
+                <h3 className="text-sm font-bold text-slate-800 flex items-center gap-2">
+                  <Boxes aria-hidden="true" className="w-4 h-4 text-indigo-600 shrink-0" />
+                  <span>Ringkasan Stok Aktif (Sistem Saat Ini)</span>
+                </h3>
+                <div className="grid grid-cols-2 gap-3 text-xs">
+                  <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 min-w-0">
+                    <span className="text-slate-500 block font-semibold text-[10px] uppercase">Total Produk Aktif</span>
+                    <span className="text-base font-extrabold text-slate-800 font-mono tabular-nums mt-0.5 block">
+                      {isLoadingBarangs
+                        ? '...'
+                        : isErrorBarangs
+                        ? '-'
+                        : `${allBarangsList.length.toLocaleString('id-ID')} Barang`}
+                    </span>
+                  </div>
+                  <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 min-w-0">
+                    <span className="text-emerald-700 block font-semibold text-[10px] uppercase">Item Stok Tersedia</span>
+                    <span className="text-base font-extrabold text-emerald-800 font-mono tabular-nums mt-0.5 block">
+                      {isLoadingStock
+                        ? '...'
+                        : isErrorStock
+                        ? '-'
+                        : `${positiveStockCount.toLocaleString('id-ID')} Item`}
+                    </span>
+                  </div>
                 </div>
               </div>
             </div>
@@ -592,34 +645,42 @@ export const PenyesuaianStokPage: React.FC = () => {
       {/* TAB 2: RIWAYAT PENYESUAIAN & OPNAME STOK (DENGAN ROLLBACK)                 */}
       {/* ========================================================================= */}
       {activeTab === 'ROLLBACK' && (
-        <div className="bg-white rounded-2xl border border-slate-200/80 shadow-sm p-6 space-y-6">
+        <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-6 space-y-6">
           <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-slate-100 pb-4">
-            <div>
-              <h2 className="text-base font-bold text-slate-800 flex items-center space-x-2">
-                <History className="w-5 h-5 text-indigo-600" />
-                <span>Riwayat Penyesuaian & Stok Opname Fisik Gudang</span>
+            <div className="min-w-0">
+              <h2 className="text-base font-bold text-slate-800 flex items-center gap-2">
+                <History aria-hidden="true" className="w-5 h-5 text-indigo-600 shrink-0" />
+                <span>Riwayat Penyesuaian &amp; Stok Opname Fisik Gudang</span>
               </h2>
               <p className="text-xs text-slate-500 mt-0.5">
-                Daftar lengkap audit trail penyesuaian fisik (Non-Jurnal & Opname) beserta nilai selisih dan opsi rollback aman.
+                Daftar riwayat penyesuaian fisik (Non-Jurnal &amp; Opname) beserta nilai selisih dan opsi pembatalan (rollback).
               </p>
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 shrink-0">
               <Link
                 to="/stok-opname"
                 className="px-3 py-1.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-semibold text-slate-700 flex items-center gap-1.5 transition-colors"
               >
-                <ClipboardCheck className="w-4 h-4 text-amber-600" />
+                <ClipboardCheck aria-hidden="true" className="w-4 h-4 text-amber-600" />
                 <span>Buka Menu Stok Opname Lengkap</span>
               </Link>
             </div>
           </div>
+
+          {isErrorOpnames && (
+            <QueryErrorAlert
+              title="Gagal memuat riwayat penyesuaian & opname"
+              error={errorOpnames}
+              onRetry={refetchOpnames}
+            />
+          )}
 
           {/* Segmented Type Filter */}
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
               onClick={() => { setRollbackTipe('ALL'); setPage(1); }}
-              className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all ${
+              className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-colors cursor-pointer ${
                 rollbackTipe === 'ALL'
                   ? 'bg-slate-900 text-white shadow-sm'
                   : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
@@ -630,9 +691,9 @@ export const PenyesuaianStokPage: React.FC = () => {
             <button
               type="button"
               onClick={() => { setRollbackTipe('NON_JURNAL'); setPage(1); }}
-              className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all ${
+              className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-colors cursor-pointer ${
                 rollbackTipe === 'NON_JURNAL'
-                  ? 'bg-indigo-600 text-white shadow-sm shadow-indigo-600/30'
+                  ? 'bg-indigo-600 text-white shadow-sm'
                   : 'bg-indigo-50 text-indigo-700 hover:bg-indigo-100 border border-indigo-200'
               }`}
             >
@@ -641,9 +702,9 @@ export const PenyesuaianStokPage: React.FC = () => {
             <button
               type="button"
               onClick={() => { setRollbackTipe('OPNAME'); setPage(1); }}
-              className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all ${
+              className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-colors cursor-pointer ${
                 rollbackTipe === 'OPNAME'
-                  ? 'bg-emerald-600 text-white shadow-sm shadow-emerald-600/30'
+                  ? 'bg-emerald-600 text-white shadow-sm'
                   : 'bg-emerald-50 text-emerald-700 hover:bg-emerald-100 border border-emerald-200'
               }`}
             >
@@ -656,7 +717,7 @@ export const PenyesuaianStokPage: React.FC = () => {
             <div>
               <label className="block text-[11px] font-bold text-slate-600 mb-1">Cari No. Opname / Barang</label>
               <div className="relative">
-                <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
+                <Search aria-hidden="true" className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
                 <input
                   type="text"
                   placeholder="Ketik nama / no opname..."
@@ -720,8 +781,8 @@ export const PenyesuaianStokPage: React.FC = () => {
             <table className="w-full text-left text-xs">
               <thead className="bg-slate-50 text-slate-600 font-bold uppercase tracking-wider border-b border-slate-200">
                 <tr>
-                  <th className="px-4 py-3">Tanggal & No. Opname</th>
-                  <th className="px-4 py-3">Barang & Komoditas</th>
+                  <th className="px-4 py-3">Tanggal &amp; No. Opname</th>
+                  <th className="px-4 py-3">Barang &amp; Komoditas</th>
                   <th className="px-4 py-3 text-right">Stok Sistem vs Fisik</th>
                   <th className="px-4 py-3 text-right">Selisih</th>
                   <th className="px-4 py-3 text-right">Nilai Jurnal</th>
@@ -733,29 +794,34 @@ export const PenyesuaianStokPage: React.FC = () => {
               <tbody className="divide-y divide-slate-100">
                 {isLoadingOpname ? (
                   <tr>
-                    <td colSpan={8} className="py-8 text-center text-slate-400">
-                      <RefreshCw className="w-5 h-5 animate-spin mx-auto mb-2 text-rose-500" />
+                    <td colSpan={8} className="py-8 text-center text-slate-500">
+                      <RefreshCw aria-hidden="true" className="w-5 h-5 animate-spin mx-auto mb-2 text-rose-500" />
                       <span>Memuat data opname...</span>
+                    </td>
+                  </tr>
+                ) : isErrorOpnames ? (
+                  <tr>
+                    <td colSpan={8} className="py-8 text-center text-rose-700">
+                      Data riwayat tidak dapat dimuat. Gunakan tombol Muat Ulang di atas.
                     </td>
                   </tr>
                 ) : !opnameList || opnameList.length === 0 ? (
                   <tr>
-                    <td colSpan={8} className="py-8 text-center text-slate-400">
-                      <History className="w-8 h-8 text-slate-300 mx-auto mb-2" />
+                    <td colSpan={8} className="py-8 text-center text-slate-500">
+                      <History aria-hidden="true" className="w-8 h-8 text-slate-300 mx-auto mb-2" />
                       <span>Tidak ada transaksi yang cocok dengan filter yang dipilih.</span>
                     </td>
                   </tr>
                 ) : (
                   opnameList.map((op: OpnameRecord) => {
                     const selisih = Number(op.stokFisik) - Number(op.stokSistem);
-                    const isNonJurnal = !op.nomorJurnal || op.totalNilai === 0;
                     return (
                       <tr key={op.id} className="hover:bg-slate-50 transition-colors">
                         <td className="px-4 py-3 whitespace-nowrap">
                           <span className="font-semibold text-slate-800 block">
                             {formatDateIndo(op.tanggal)}
                           </span>
-                          <span className="font-mono text-[11px] text-slate-400">{op.nomorOpname}</span>
+                          <span className="font-mono tabular-nums text-[11px] text-slate-500">{op.nomorOpname}</span>
                         </td>
                         <td className="px-4 py-3 whitespace-nowrap">
                           <span className="font-bold text-slate-800 block">{op.barangName}</span>
@@ -763,25 +829,26 @@ export const PenyesuaianStokPage: React.FC = () => {
                             {op.jenisOpname}
                           </span>
                         </td>
-                        <td className="px-4 py-3 text-right whitespace-nowrap font-mono">
-                          <span className="text-slate-400 block text-[11px]">Sistem: {Number(op.stokSistem).toLocaleString('id-ID')}</span>
+                        <td className="px-4 py-3 text-right whitespace-nowrap font-mono tabular-nums">
+                          <span className="text-slate-500 block text-[11px]">Sistem: {Number(op.stokSistem).toLocaleString('id-ID')}</span>
                           <span className="font-bold text-slate-700">Fisik: {Number(op.stokFisik).toLocaleString('id-ID')} {op.satuan}</span>
                         </td>
-                        <td className="px-4 py-3 text-right whitespace-nowrap font-mono font-bold">
+                        <td className="px-4 py-3 text-right whitespace-nowrap font-mono tabular-nums font-bold">
                           <span className={selisih < 0 ? 'text-rose-600' : selisih > 0 ? 'text-emerald-600' : 'text-slate-500'}>
                             {selisih > 0 ? '+' : ''}{selisih.toLocaleString('id-ID')} {op.satuan}
                           </span>
                         </td>
-                        <td className="px-4 py-3 text-right whitespace-nowrap font-mono font-bold text-slate-800">
+                        <td className="px-4 py-3 text-right whitespace-nowrap font-mono tabular-nums font-bold text-slate-800">
                           {formatRupiah(Number(op.totalNilai || 0))}
                         </td>
                         <td className="px-4 py-3 text-center whitespace-nowrap">
                           {op.nomorJurnal ? (
                             <button
+                              type="button"
                               onClick={() => setViewJournalOpname(op)}
-                              className="px-2 py-1 rounded-md bg-emerald-50 text-emerald-700 border border-emerald-200 font-mono text-[11px] inline-flex items-center space-x-1 hover:bg-emerald-100 transition-colors"
+                              className="px-2 py-1 rounded-md bg-emerald-50 text-emerald-700 border border-emerald-200 font-mono tabular-nums text-[11px] inline-flex items-center gap-1 hover:bg-emerald-100 transition-colors cursor-pointer"
                             >
-                              <Eye className="w-3 h-3 text-emerald-600" />
+                              <Eye aria-hidden="true" className="w-3 h-3 text-emerald-600" />
                               <span>{op.nomorJurnal}</span>
                             </button>
                           ) : (
@@ -793,13 +860,15 @@ export const PenyesuaianStokPage: React.FC = () => {
                         </td>
                         <td className="px-4 py-3 text-center whitespace-nowrap">
                           <button
+                            type="button"
                             onClick={() => {
+                              rollbackMutation.reset();
                               setRollbackTarget(op);
                               setRevertPhysicalStock(false);
                             }}
-                            className="px-3 py-1.5 rounded-lg text-xs font-bold text-rose-600 bg-rose-50 hover:bg-rose-100 border border-rose-200 inline-flex items-center space-x-1 transition-colors"
+                            className="px-3 py-1.5 rounded-lg text-xs font-bold text-rose-600 bg-rose-50 hover:bg-rose-100 border border-rose-200 inline-flex items-center gap-1 transition-colors cursor-pointer"
                           >
-                            <RotateCcw className="w-3.5 h-3.5" />
+                            <RotateCcw aria-hidden="true" className="w-3.5 h-3.5" />
                             <span>Rollback</span>
                           </button>
                         </td>
@@ -815,8 +884,8 @@ export const PenyesuaianStokPage: React.FC = () => {
           <Pagination
             page={page}
             limit={limit}
-            total={meta.total}
-            totalPages={meta.totalPages}
+            total={isErrorOpnames ? 0 : meta.total}
+            totalPages={isErrorOpnames ? 1 : meta.totalPages}
             onPageChange={(p) => setPage(p)}
             onLimitChange={(l) => {
               setLimit(l);
@@ -829,69 +898,75 @@ export const PenyesuaianStokPage: React.FC = () => {
       )}
 
       {/* ========================================================================= */}
-      {/* MODAL KONFIRMASI SAFE ROLLBACK                                            */}
+      {/* MODAL KONFIRMASI ROLLBACK                                                 */}
       {/* ========================================================================= */}
       {rollbackTarget && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm animate-fadeIn">
-          <div className="bg-white rounded-2xl max-w-lg w-full border border-slate-200 shadow-2xl overflow-hidden animate-scaleUp">
-            <div className="p-5 bg-rose-50 border-b border-rose-100 flex items-center justify-between">
-              <div className="flex items-center space-x-3">
-                <span className="p-2 bg-rose-600 text-white rounded-xl">
-                  <ShieldAlert className="w-5 h-5" />
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50">
+          <div className="bg-white rounded-2xl max-w-lg w-full border border-slate-200 shadow-2xl overflow-hidden">
+            <div className="p-5 bg-rose-50 border-b border-rose-100 flex items-center justify-between gap-3">
+              <div className="flex items-center gap-3 min-w-0">
+                <span className="p-2 bg-rose-600 text-white rounded-xl shrink-0">
+                  <ShieldAlert aria-hidden="true" className="w-5 h-5" />
                 </span>
-                <div>
-                  <h3 className="font-bold text-rose-900 text-base">Konfirmasi Safe Rollback Opname</h3>
-                  <p className="text-xs text-rose-600">Pencabutan transaksi stok opname dan pembersihan jurnal</p>
+                <div className="min-w-0">
+                  <h3 className="font-bold text-rose-900 text-base">Konfirmasi Rollback Opname</h3>
+                  <p className="text-xs text-rose-700">Pembatalan transaksi stok opname dan penghapusan jurnal terkait</p>
                 </div>
               </div>
               <button
+                type="button"
+                aria-label="Tutup modal rollback"
                 onClick={() => setRollbackTarget(null)}
-                className="p-1 rounded-lg text-rose-400 hover:text-rose-600 hover:bg-rose-100"
+                className="p-1.5 rounded-lg text-rose-500 hover:text-rose-700 hover:bg-rose-100 shrink-0 cursor-pointer"
               >
-                <X className="w-5 h-5" />
+                <X aria-hidden="true" className="w-5 h-5" />
               </button>
             </div>
 
             <div className="p-6 space-y-4 text-xs text-slate-700">
+              {rollbackMutation.isError && (
+                <QueryErrorAlert title="Gagal melakukan rollback" error={rollbackMutation.error} />
+              )}
+
               <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
-                <div className="flex justify-between">
+                <div className="flex justify-between gap-3">
                   <span className="text-slate-500 font-medium">No. Opname:</span>
-                  <span className="font-mono font-bold text-slate-800">{rollbackTarget.nomorOpname}</span>
+                  <span className="font-mono tabular-nums font-bold text-slate-800">{rollbackTarget.nomorOpname}</span>
                 </div>
-                <div className="flex justify-between">
+                <div className="flex justify-between gap-3">
                   <span className="text-slate-500 font-medium">Barang:</span>
-                  <span className="font-bold text-slate-800">{rollbackTarget.barangName}</span>
+                  <span className="font-bold text-slate-800 text-right">{rollbackTarget.barangName}</span>
                 </div>
-                <div className="flex justify-between">
+                <div className="flex justify-between gap-3">
                   <span className="text-slate-500 font-medium">Selisih Stok:</span>
-                  <span className="font-mono font-bold text-rose-600">
+                  <span className="font-mono tabular-nums font-bold text-rose-600">
                     {Number(rollbackTarget.selisih).toLocaleString('id-ID')} {rollbackTarget.satuan}
                   </span>
                 </div>
-                <div className="flex justify-between">
+                <div className="flex justify-between gap-3">
                   <span className="text-slate-500 font-medium">Nilai Jurnal Akuntansi:</span>
-                  <span className="font-mono font-bold text-rose-700 text-sm">
+                  <span className="font-mono tabular-nums font-bold text-rose-700 text-sm">
                     {formatRupiah(Number(rollbackTarget.totalNilai || 0))}
                   </span>
                 </div>
                 {rollbackTarget.nomorJurnal && (
-                  <div className="flex justify-between pt-1 border-t border-slate-200">
+                  <div className="flex justify-between gap-3 pt-1 border-t border-slate-200">
                     <span className="text-slate-500 font-medium">Jurnal yang akan dicabut:</span>
-                    <span className="font-mono font-bold text-emerald-700">{rollbackTarget.nomorJurnal}</span>
+                    <span className="font-mono tabular-nums font-bold text-emerald-700">{rollbackTarget.nomorJurnal}</span>
                   </div>
                 )}
               </div>
 
               {/* Opsi Revert Stock */}
               <div className="p-3.5 rounded-xl border border-slate-200 bg-white space-y-2">
-                <label className="flex items-start space-x-2.5 cursor-pointer">
+                <label className="flex items-start gap-2.5 cursor-pointer">
                   <input
                     type="checkbox"
                     checked={revertPhysicalStock}
                     onChange={(e) => setRevertPhysicalStock(e.target.checked)}
-                    className="mt-0.5 rounded border-slate-300 text-rose-600 focus:ring-rose-500"
+                    className="mt-0.5 rounded border-slate-300 text-rose-600 focus:ring-rose-500 shrink-0"
                   />
-                  <div>
+                  <div className="min-w-0">
                     <span className="font-bold text-slate-800 block text-xs">
                       Kembalikan kuantitas batch fisik gudang juga?
                     </span>
@@ -902,19 +977,19 @@ export const PenyesuaianStokPage: React.FC = () => {
                 </label>
               </div>
 
-              <div className="p-3 rounded-lg bg-amber-50 border border-amber-200 text-amber-800 text-[11px] leading-relaxed flex items-start space-x-2">
-                <AlertTriangle className="w-4 h-4 text-amber-600 mt-0.5 flex-shrink-0" />
+              <div className="p-3 rounded-lg bg-amber-50 border border-amber-200 text-amber-800 text-[11px] leading-relaxed flex items-start gap-2">
+                <AlertTriangle aria-hidden="true" className="w-4 h-4 text-amber-600 mt-0.5 shrink-0" />
                 <span>
-                  Tindakan ini akan <strong>menghapus jurnal akuntansi terkait</strong> dan mencabut baris opname ini secara permanen. Laporan Aset akan segera disesuaikan kembali.
+                  Tindakan ini akan <strong>menghapus jurnal akuntansi terkait</strong> dan mencabut baris opname ini secara permanen. Laporan Aset akan disesuaikan kembali.
                 </span>
               </div>
             </div>
 
-            <div className="p-4 bg-slate-50 border-t border-slate-200 flex items-center justify-end space-x-3">
+            <div className="p-4 bg-slate-50 border-t border-slate-200 flex items-center justify-end gap-3">
               <button
                 type="button"
                 onClick={() => setRollbackTarget(null)}
-                className="px-4 py-2 rounded-xl text-xs font-semibold text-slate-600 hover:bg-slate-200 transition-colors"
+                className="px-4 py-2 rounded-xl text-xs font-semibold text-slate-600 hover:bg-slate-200 transition-colors cursor-pointer"
               >
                 Batal
               </button>
@@ -922,16 +997,16 @@ export const PenyesuaianStokPage: React.FC = () => {
                 type="button"
                 onClick={handleConfirmRollback}
                 disabled={rollbackMutation.isPending}
-                className="px-4 py-2 rounded-xl text-xs font-bold text-white bg-rose-600 hover:bg-rose-700 disabled:opacity-50 shadow-md transition-all flex items-center space-x-1.5"
+                className="px-4 py-2 rounded-xl text-xs font-bold text-white bg-rose-600 hover:bg-rose-700 disabled:opacity-50 shadow-sm transition-colors flex items-center gap-1.5 cursor-pointer"
               >
                 {rollbackMutation.isPending ? (
                   <>
-                    <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                    <RefreshCw aria-hidden="true" className="w-3.5 h-3.5 animate-spin" />
                     <span>Memproses Rollback...</span>
                   </>
                 ) : (
                   <>
-                    <RotateCcw className="w-3.5 h-3.5" />
+                    <RotateCcw aria-hidden="true" className="w-3.5 h-3.5" />
                     <span>Ya, Rollback Opname Ini</span>
                   </>
                 )}
@@ -945,42 +1020,44 @@ export const PenyesuaianStokPage: React.FC = () => {
       {/* MODAL VIEW JURNAL OPNAME                                                  */}
       {/* ========================================================================= */}
       {viewJournalOpname && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm animate-fadeIn">
-          <div className="bg-white rounded-2xl max-w-lg w-full border border-slate-200 shadow-2xl overflow-hidden animate-scaleUp">
-            <div className="p-5 bg-emerald-50 border-b border-emerald-100 flex items-center justify-between">
-              <div className="flex items-center space-x-2">
-                <FileCheck className="w-5 h-5 text-emerald-600" />
-                <div>
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50">
+          <div className="bg-white rounded-2xl max-w-lg w-full border border-slate-200 shadow-2xl overflow-hidden">
+            <div className="p-5 bg-emerald-50 border-b border-emerald-100 flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2 min-w-0">
+                <FileCheck aria-hidden="true" className="w-5 h-5 text-emerald-600 shrink-0" />
+                <div className="min-w-0">
                   <h3 className="font-bold text-emerald-900 text-sm">Rincian Jurnal Akuntansi</h3>
-                  <p className="text-[11px] text-emerald-700 font-mono">{viewJournalOpname.nomorJurnal}</p>
+                  <p className="text-[11px] text-emerald-700 font-mono tabular-nums">{viewJournalOpname.nomorJurnal}</p>
                 </div>
               </div>
               <button
+                type="button"
+                aria-label="Tutup rincian jurnal"
                 onClick={() => setViewJournalOpname(null)}
-                className="p-1 rounded-lg text-emerald-500 hover:bg-emerald-100"
+                className="p-1.5 rounded-lg text-emerald-600 hover:bg-emerald-100 shrink-0 cursor-pointer"
               >
-                <X className="w-5 h-5" />
+                <X aria-hidden="true" className="w-5 h-5" />
               </button>
             </div>
 
             <div className="p-5 space-y-3 text-xs">
-              <div className="flex justify-between pb-2 border-b border-slate-100">
+              <div className="flex justify-between gap-3 pb-2 border-b border-slate-100">
                 <span className="text-slate-500">Nomor Opname:</span>
-                <span className="font-mono font-bold text-slate-800">{viewJournalOpname.nomorOpname}</span>
+                <span className="font-mono tabular-nums font-bold text-slate-800">{viewJournalOpname.nomorOpname}</span>
               </div>
-              <div className="flex justify-between pb-2 border-b border-slate-100">
+              <div className="flex justify-between gap-3 pb-2 border-b border-slate-100">
                 <span className="text-slate-500">Barang:</span>
-                <span className="font-bold text-slate-800">{viewJournalOpname.barangName}</span>
+                <span className="font-bold text-slate-800 text-right">{viewJournalOpname.barangName}</span>
               </div>
-              <div className="flex justify-between pb-2 border-b border-slate-100">
+              <div className="flex justify-between gap-3 pb-2 border-b border-slate-100">
                 <span className="text-slate-500">Total Nilai Penyesuaian:</span>
-                <span className="font-mono font-bold text-slate-900 text-sm">
+                <span className="font-mono tabular-nums font-bold text-slate-900 text-sm">
                   {formatRupiah(Number(viewJournalOpname.totalNilai || 0))}
                 </span>
               </div>
 
               {viewJournalOpname.jurnalDetails && viewJournalOpname.jurnalDetails.length > 0 && (
-                <div className="mt-4 border border-slate-200 rounded-xl overflow-hidden">
+                <div className="mt-4 border border-slate-200 rounded-xl overflow-x-auto">
                   <table className="w-full text-left text-[11px]">
                     <thead className="bg-slate-50 font-bold text-slate-600 uppercase border-b border-slate-200">
                       <tr>
@@ -989,14 +1066,14 @@ export const PenyesuaianStokPage: React.FC = () => {
                         <th className="px-3 py-2 text-right">Kredit</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-slate-100 font-mono">
+                    <tbody className="divide-y divide-slate-100 font-mono tabular-nums">
                       {viewJournalOpname.jurnalDetails.map((jd, idx) => (
                         <tr key={idx}>
                           <td className="px-3 py-2 text-slate-700 font-sans font-medium">{jd.kategoriName}</td>
-                          <td className="px-3 py-2 text-right text-emerald-700">
+                          <td className="px-3 py-2 text-right text-emerald-700 whitespace-nowrap">
                             {jd.debit > 0 ? formatRupiah(Number(jd.debit)) : '-'}
                           </td>
-                          <td className="px-3 py-2 text-right text-rose-700">
+                          <td className="px-3 py-2 text-right text-rose-700 whitespace-nowrap">
                             {jd.kredit > 0 ? formatRupiah(Number(jd.kredit)) : '-'}
                           </td>
                         </tr>
@@ -1009,8 +1086,9 @@ export const PenyesuaianStokPage: React.FC = () => {
 
             <div className="p-4 bg-slate-50 border-t border-slate-200 flex justify-end">
               <button
+                type="button"
                 onClick={() => setViewJournalOpname(null)}
-                className="px-4 py-2 rounded-xl text-xs font-bold text-slate-700 bg-white border border-slate-300 hover:bg-slate-100 transition-colors"
+                className="px-4 py-2 rounded-xl text-xs font-bold text-slate-700 bg-white border border-slate-300 hover:bg-slate-100 transition-colors cursor-pointer"
               >
                 Tutup
               </button>

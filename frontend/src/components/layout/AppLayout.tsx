@@ -2,7 +2,6 @@ import React, { useState } from 'react';
 import { Outlet, Link, useLocation, useNavigate } from 'react-router-dom';
 import {
   LayoutDashboard,
-  ShoppingCart,
   Boxes,
   Egg,
   Wheat,
@@ -69,27 +68,24 @@ export const AppLayout: React.FC = () => {
   useQuery({
     queryKey: ['userProfileSync', user?.id],
     queryFn: async () => {
-      try {
-        const res: any = await apiClient.get('/auth/profile');
-        const profile = res?.data || res;
-        if (profile && profile.id) {
-          setUser({
-            id: profile.id,
-            name: profile.name,
-            username: profile.username,
-            email: profile.email,
-            roleId: profile.roleId,
-            role: profile.role,
-            permissions: profile.permissions || [],
-          });
-        }
-        return profile;
-      } catch {
-        return null;
+      const res: any = await apiClient.get('/auth/profile');
+      const profile = res?.data || res;
+      if (profile && profile.id) {
+        setUser({
+          id: profile.id,
+          name: profile.name,
+          username: profile.username,
+          email: profile.email,
+          roleId: profile.roleId,
+          role: profile.role,
+          permissions: profile.permissions || [],
+        });
       }
+      return profile;
     },
     enabled: !!user?.id,
     staleTime: 1000 * 60 * 3, // sinkron setiap 3 menit
+    retry: 1,
   });
 
   // Live count queries for Master Barang and Mitra & Peternak
@@ -99,6 +95,7 @@ export const AppLayout: React.FC = () => {
       const res: any = await apiClient.get('/master/barangs?limit=1');
       return res?.meta?.total ?? res?.data?.meta?.total ?? (Array.isArray(res?.data) ? res.data.length : 0);
     },
+    enabled: !!user?.id && hasPermission(user, 'master:barang'),
     staleTime: 60000,
   });
 
@@ -108,6 +105,7 @@ export const AppLayout: React.FC = () => {
       const res: any = await apiClient.get('/master/clients?limit=1');
       return res?.meta?.total ?? res?.data?.meta?.total ?? (Array.isArray(res?.data) ? res.data.length : 0);
     },
+    enabled: !!user?.id && hasPermission(user, 'master:client'),
     staleTime: 60000,
   });
 
@@ -179,8 +177,8 @@ export const AppLayout: React.FC = () => {
           badge: clientsCount !== undefined ? `${clientsCount}` : undefined,
           badgeColor: 'bg-indigo-500/20 text-indigo-400',
         },
-        { label: 'Master Kategori', path: '/kategoris', icon: Tag, permission: 'master:kategori', badge: '100' },
-        { label: 'Detail Kategori', path: '/detail-kategoris', icon: FolderTree, permission: 'master:kategori', badge: '40' },
+        { label: 'Master Kategori', path: '/kategoris', icon: Tag, permission: 'master:kategori' },
+        { label: 'Detail Kategori', path: '/detail-kategoris', icon: FolderTree, permission: 'master:kategori' },
       ],
     },
     {
@@ -231,7 +229,7 @@ export const AppLayout: React.FC = () => {
                   }`}
                 >
                   <div className={`flex items-center ${isCollapsed ? 'justify-center' : 'space-x-2.5'}`}>
-                    <Icon className={`w-4 h-4 shrink-0 ${isActive ? 'text-white' : 'text-slate-400 group-hover:text-white'}`} />
+                    <Icon aria-hidden="true" className={`w-4 h-4 shrink-0 ${isActive ? 'text-white' : 'text-slate-400 group-hover:text-white'}`} />
                     {!isCollapsed && <span>{item.label}</span>}
                   </div>
                   {!isCollapsed && item.badge && (
@@ -259,8 +257,9 @@ export const AppLayout: React.FC = () => {
       {/* Mobile Drawer Backdrop */}
       {isMobileOpen && (
         <div
+          aria-hidden="true"
           onClick={() => setIsMobileOpen(false)}
-          className="fixed inset-0 z-40 bg-slate-900/60 backdrop-blur-sm lg:hidden transition-opacity"
+          className="fixed inset-0 z-40 bg-slate-900/50 lg:hidden transition-opacity"
         />
       )}
 
@@ -279,14 +278,16 @@ export const AppLayout: React.FC = () => {
               </div>
               <div>
                 <h1 className="font-bold text-base tracking-wide text-white leading-tight">Bima Pratama</h1>
-                <p className="text-[11px] text-emerald-400 font-medium">ERP 2.0 Modern Enterprise</p>
+                <p className="text-[11px] text-emerald-400 font-medium">Sistem ERP</p>
               </div>
             </div>
             <button
+              type="button"
+              aria-label="Tutup menu navigasi"
               onClick={() => setIsMobileOpen(false)}
-              className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition-colors"
+              className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition-colors cursor-pointer"
             >
-              <X className="w-5 h-5" />
+              <X aria-hidden="true" className="w-5 h-5" />
             </button>
           </div>
 
@@ -304,10 +305,11 @@ export const AppLayout: React.FC = () => {
               </div>
             </div>
             <button
+              type="button"
               onClick={handleLogout}
-              className="w-full flex items-center justify-center space-x-2 py-2 px-3 text-xs font-semibold text-rose-400 hover:text-white hover:bg-rose-500/20 rounded-lg transition-colors"
+              className="w-full flex items-center justify-center space-x-2 py-2 px-3 text-xs font-semibold text-rose-400 hover:text-white hover:bg-rose-500/20 rounded-lg transition-colors cursor-pointer"
             >
-              <LogOut className="w-3.5 h-3.5" />
+              <LogOut aria-hidden="true" className="w-3.5 h-3.5" />
               <span>Keluar Sistem</span>
             </button>
           </div>
@@ -330,16 +332,18 @@ export const AppLayout: React.FC = () => {
               {!isCollapsed && (
                 <div>
                   <h1 className="font-bold text-base tracking-wide text-white leading-tight">Bima Pratama</h1>
-                  <p className="text-[11px] text-emerald-400 font-medium">ERP 2.0 Modern Enterprise</p>
+                  <p className="text-[11px] text-emerald-400 font-medium">Sistem ERP</p>
                 </div>
               )}
             </div>
             <button
+              type="button"
+              aria-label={isCollapsed ? 'Perluas Sidebar' : 'Ciutkan Sidebar'}
               onClick={() => setIsCollapsed(!isCollapsed)}
               title={isCollapsed ? 'Perluas Sidebar' : 'Ciutkan Sidebar'}
-              className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition-colors"
+              className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition-colors cursor-pointer"
             >
-              {isCollapsed ? <ChevronRight className="w-4 h-4" /> : <ChevronLeft className="w-4 h-4" />}
+              {isCollapsed ? <ChevronRight aria-hidden="true" className="w-4 h-4" /> : <ChevronLeft aria-hidden="true" className="w-4 h-4" />}
             </button>
           </div>
 
@@ -360,20 +364,23 @@ export const AppLayout: React.FC = () => {
                 </div>
               </div>
               <button
+                type="button"
                 onClick={handleLogout}
-                className="w-full flex items-center justify-center space-x-2 py-1.5 px-3 text-xs font-semibold text-rose-400 hover:text-white hover:bg-rose-500/20 rounded-lg transition-colors"
+                className="w-full flex items-center justify-center space-x-2 py-1.5 px-3 text-xs font-semibold text-rose-400 hover:text-white hover:bg-rose-500/20 rounded-lg transition-colors cursor-pointer"
               >
-                <LogOut className="w-3.5 h-3.5" />
+                <LogOut aria-hidden="true" className="w-3.5 h-3.5" />
                 <span>Keluar Sistem</span>
               </button>
             </>
           ) : (
             <button
+              type="button"
+              aria-label="Keluar Sistem"
               onClick={handleLogout}
               title="Keluar Sistem"
-              className="w-full flex items-center justify-center p-2 text-rose-400 hover:text-white hover:bg-rose-500/20 rounded-lg transition-colors"
+              className="w-full flex items-center justify-center p-2 text-rose-400 hover:text-white hover:bg-rose-500/20 rounded-lg transition-colors cursor-pointer"
             >
-              <LogOut className="w-4 h-4" />
+              <LogOut aria-hidden="true" className="w-4 h-4" />
             </button>
           )}
         </div>
@@ -385,10 +392,12 @@ export const AppLayout: React.FC = () => {
         <header className="lg:hidden bg-slate-900 text-white px-4 py-3 flex items-center justify-between shrink-0 shadow-md">
           <div className="flex items-center space-x-3">
             <button
+              type="button"
+              aria-label="Buka menu navigasi"
               onClick={() => setIsMobileOpen(true)}
-              className="p-2 -ml-2 rounded-lg text-slate-300 hover:text-white hover:bg-slate-800 focus:outline-none"
+              className="p-2 -ml-2 rounded-lg text-slate-300 hover:text-white hover:bg-slate-800 cursor-pointer"
             >
-              <Menu className="w-6 h-6" />
+              <Menu aria-hidden="true" className="w-6 h-6" />
             </button>
             <div className="flex items-center space-x-2">
               <div className="w-7 h-7 rounded-lg bg-emerald-500 flex items-center justify-center font-bold text-xs text-white">

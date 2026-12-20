@@ -2,6 +2,7 @@ import { Injectable, NotFoundException, BadRequestException } from '@nestjs/comm
 import { IsNotEmpty, IsNumber, IsOptional, IsString, IsBoolean } from 'class-validator';
 import { Type } from 'class-transformer';
 import { PrismaService } from '../../database/prisma.service.js';
+import { normalizeDateRange } from '../../common/utils/date-range.util.js';
 
 export class CreateKonversiDto {
   @IsOptional()
@@ -1366,22 +1367,9 @@ export class InventoryService {
     const skip = (page - 1) * limit;
 
     const where: any = {};
-    const sStr = query.startDate && query.startDate.trim().length > 0 ? query.startDate.trim() : null;
-    const eStr = query.endDate && query.endDate.trim().length > 0 ? query.endDate.trim() : null;
-
-    if (sStr && eStr) {
-      let dStart = new Date(`${sStr} 00:00:00`);
-      let dEnd = new Date(`${eStr} 23:59:59`);
-      if (dStart > dEnd) {
-        const tmp = dStart;
-        dStart = new Date(`${eStr} 00:00:00`);
-        dEnd = new Date(`${sStr} 23:59:59`);
-      }
-      where.tanggal = { gte: dStart, lte: dEnd };
-    } else if (sStr) {
-      where.tanggal = { gte: new Date(`${sStr} 00:00:00`) };
-    } else if (eStr) {
-      where.tanggal = { lte: new Date(`${eStr} 23:59:59`) };
+    const { prismaFilter } = normalizeDateRange(query.startDate, query.endDate);
+    if (prismaFilter) {
+      where.tanggal = prismaFilter;
     }
 
     if (query.search && query.search.trim().length > 0) {
@@ -1829,7 +1817,7 @@ export class InventoryService {
   /**
    * Menghapus / Membatalkan Konversi Barang
    */
-  async deleteKonversi(id: number, userId: number = 1) {
+  async deleteKonversi(id: number, _userId: number = 1) {
     return await this.prisma.$transaction(async (tx) => {
       const existing = await tx.konversiBarang.findUnique({
         where: { id: BigInt(id) },

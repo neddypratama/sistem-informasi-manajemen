@@ -22,8 +22,7 @@ import {
   History,
   ArrowRight,
   ShieldAlert,
-  Clock,
-  Sparkles,
+  Calendar,
 } from 'lucide-react';
 import { useAuthStore, hasPermission } from '../../stores/auth.store';
 
@@ -31,10 +30,10 @@ interface QuickModule {
   title: string;
   description: string;
   path: string;
-  icon: React.ComponentType<{ className?: string }>;
+  icon: React.ComponentType<{ className?: string; 'aria-hidden'?: boolean | 'true' | 'false' }>;
   permission?: string;
   badge: string;
-  color: string;
+  hoverBorder: string;
   borderColor: string;
   iconColor: string;
   bgColor: string;
@@ -58,21 +57,21 @@ export const WelcomePage: React.FC = () => {
       icon: Egg,
       permission: 'telur:read',
       badge: 'Komoditas Telur',
-      color: 'hover:border-emerald-500 hover:shadow-emerald-500/10',
+      hoverBorder: 'hover:border-emerald-500',
       borderColor: 'border-emerald-200',
-      iconColor: 'text-emerald-600',
+      iconColor: 'text-emerald-700',
       bgColor: 'bg-emerald-50',
     },
     {
       title: 'Menu Transaksi Pakan',
-      description: 'Transaksi pembelian & penjualan pakan sentrat, konsentrat, serta pakan curah',
+      description: 'Transaksi pembelian dan penjualan pakan sentrat, konsentrat, serta pakan curah',
       path: '/pakan',
       icon: Wheat,
       permission: 'pakan:read',
       badge: 'Komoditas Pakan',
-      color: 'hover:border-amber-500 hover:shadow-amber-500/10',
+      hoverBorder: 'hover:border-amber-500',
       borderColor: 'border-amber-200',
-      iconColor: 'text-amber-600',
+      iconColor: 'text-amber-700',
       bgColor: 'bg-amber-50',
     },
     {
@@ -82,33 +81,33 @@ export const WelcomePage: React.FC = () => {
       icon: Pill,
       permission: 'obat:read',
       badge: 'Obat & Medis',
-      color: 'hover:border-indigo-500 hover:shadow-indigo-500/10',
+      hoverBorder: 'hover:border-indigo-500',
       borderColor: 'border-indigo-200',
-      iconColor: 'text-indigo-600',
+      iconColor: 'text-indigo-700',
       bgColor: 'bg-indigo-50',
     },
     {
       title: 'Menu Egg Tray',
-      description: 'Pencatatan mutasi tray karton & plastik, masuk dari peternak dan keluar penjualan',
+      description: 'Pencatatan mutasi tray karton dan plastik, masuk dari peternak dan keluar penjualan',
       path: '/tray',
       icon: Layers,
       permission: 'tray:read',
       badge: 'Egg Tray',
-      color: 'hover:border-teal-500 hover:shadow-teal-500/10',
+      hoverBorder: 'hover:border-teal-500',
       borderColor: 'border-teal-200',
-      iconColor: 'text-teal-600',
+      iconColor: 'text-teal-700',
       bgColor: 'bg-teal-50',
     },
     {
       title: 'Monitoring Stok Global',
-      description: 'Pantau posisi stok fisik gudang secara live untuk telur, pakan, obat, dan tray',
+      description: 'Pantau posisi stok fisik gudang untuk telur, pakan, obat, dan tray',
       path: '/stok',
       icon: Boxes,
       permission: 'stok:read',
       badge: 'Gudang & Stok',
-      color: 'hover:border-blue-500 hover:shadow-blue-500/10',
+      hoverBorder: 'hover:border-blue-500',
       borderColor: 'border-blue-200',
-      iconColor: 'text-blue-600',
+      iconColor: 'text-blue-700',
       bgColor: 'bg-blue-50',
     },
     {
@@ -118,9 +117,9 @@ export const WelcomePage: React.FC = () => {
       icon: Boxes,
       permission: 'stok:opname',
       badge: 'Stok Opname',
-      color: 'hover:border-amber-500 hover:shadow-amber-500/10',
+      hoverBorder: 'hover:border-amber-500',
       borderColor: 'border-amber-200',
-      iconColor: 'text-amber-600',
+      iconColor: 'text-amber-700',
       bgColor: 'bg-amber-50',
     },
     {
@@ -130,9 +129,9 @@ export const WelcomePage: React.FC = () => {
       icon: Banknote,
       permission: 'kas:read',
       badge: 'Kas & Rekening',
-      color: 'hover:border-emerald-500 hover:shadow-emerald-500/10',
+      hoverBorder: 'hover:border-emerald-500',
       borderColor: 'border-emerald-200',
-      iconColor: 'text-emerald-600',
+      iconColor: 'text-emerald-700',
       bgColor: 'bg-emerald-50',
     },
     {
@@ -142,9 +141,9 @@ export const WelcomePage: React.FC = () => {
       icon: CreditCard,
       permission: 'hutang:read',
       badge: 'Hutang Usaha',
-      color: 'hover:border-rose-500 hover:shadow-rose-500/10',
+      hoverBorder: 'hover:border-rose-500',
       borderColor: 'border-rose-200',
-      iconColor: 'text-rose-600',
+      iconColor: 'text-rose-700',
       bgColor: 'bg-rose-50',
     },
     {
@@ -154,9 +153,9 @@ export const WelcomePage: React.FC = () => {
       icon: WalletCards,
       permission: 'piutang:read',
       badge: 'Piutang Usaha',
-      color: 'hover:border-amber-500 hover:shadow-amber-500/10',
+      hoverBorder: 'hover:border-amber-500',
       borderColor: 'border-amber-200',
-      iconColor: 'text-amber-600',
+      iconColor: 'text-amber-700',
       bgColor: 'bg-amber-50',
     },
     {
@@ -166,9 +165,9 @@ export const WelcomePage: React.FC = () => {
       icon: Receipt,
       permission: 'beban:read',
       badge: 'Biaya Beban',
-      color: 'hover:border-red-500 hover:shadow-red-500/10',
+      hoverBorder: 'hover:border-red-500',
       borderColor: 'border-red-200',
-      iconColor: 'text-red-600',
+      iconColor: 'text-red-700',
       bgColor: 'bg-red-50',
     },
     {
@@ -178,9 +177,9 @@ export const WelcomePage: React.FC = () => {
       icon: Coins,
       permission: 'pendapatan_lain:read',
       badge: 'Pendapatan Lain',
-      color: 'hover:border-emerald-500 hover:shadow-emerald-500/10',
+      hoverBorder: 'hover:border-emerald-500',
       borderColor: 'border-emerald-200',
-      iconColor: 'text-emerald-600',
+      iconColor: 'text-emerald-700',
       bgColor: 'bg-emerald-50',
     },
     {
@@ -190,9 +189,9 @@ export const WelcomePage: React.FC = () => {
       icon: WalletCards,
       permission: 'bon_titipan:read',
       badge: 'Bilateral Mitra',
-      color: 'hover:border-indigo-500 hover:shadow-indigo-500/10',
+      hoverBorder: 'hover:border-indigo-500',
       borderColor: 'border-indigo-200',
-      iconColor: 'text-indigo-600',
+      iconColor: 'text-indigo-700',
       bgColor: 'bg-indigo-50',
     },
     {
@@ -202,21 +201,21 @@ export const WelcomePage: React.FC = () => {
       icon: FileSpreadsheet,
       permission: 'laporan:laba_rugi',
       badge: 'Akuntansi P&L',
-      color: 'hover:border-emerald-500 hover:shadow-emerald-500/10',
+      hoverBorder: 'hover:border-emerald-500',
       borderColor: 'border-emerald-200',
-      iconColor: 'text-emerald-600',
+      iconColor: 'text-emerald-700',
       bgColor: 'bg-emerald-50',
     },
     {
       title: 'Laba Rugi Pakan Curah',
-      description: 'Analitik stok, susut, dan margin khusus penjualan pakan curah',
+      description: 'Rekap stok, susut, dan margin khusus penjualan pakan curah',
       path: '/laporan-curah',
       icon: Wheat,
       permission: 'laporan:curah',
       badge: 'Laporan Curah',
-      color: 'hover:border-orange-500 hover:shadow-orange-500/10',
+      hoverBorder: 'hover:border-orange-500',
       borderColor: 'border-orange-200',
-      iconColor: 'text-orange-600',
+      iconColor: 'text-orange-700',
       bgColor: 'bg-orange-50',
     },
     {
@@ -226,21 +225,21 @@ export const WelcomePage: React.FC = () => {
       icon: BookOpen,
       permission: 'jurnal:read',
       badge: 'Jurnal Umum',
-      color: 'hover:border-blue-500 hover:shadow-blue-500/10',
+      hoverBorder: 'hover:border-blue-500',
       borderColor: 'border-blue-200',
-      iconColor: 'text-blue-600',
+      iconColor: 'text-blue-700',
       bgColor: 'bg-blue-50',
     },
     {
       title: 'Neraca Saldo',
-      description: 'Keseimbangan debit & kredit seluruh akun buku besar periode berjalan',
+      description: 'Keseimbangan debit dan kredit seluruh akun buku besar periode berjalan',
       path: '/neraca-saldo',
       icon: Scale,
       permission: 'laporan:neraca_saldo',
       badge: 'Neraca Saldo',
-      color: 'hover:border-cyan-500 hover:shadow-cyan-500/10',
+      hoverBorder: 'hover:border-cyan-500',
       borderColor: 'border-cyan-200',
-      iconColor: 'text-cyan-600',
+      iconColor: 'text-cyan-700',
       bgColor: 'bg-cyan-50',
     },
     {
@@ -250,9 +249,9 @@ export const WelcomePage: React.FC = () => {
       icon: Landmark,
       permission: 'laporan:aset',
       badge: 'Neraca Posisi',
-      color: 'hover:border-purple-500 hover:shadow-purple-500/10',
+      hoverBorder: 'hover:border-purple-500',
       borderColor: 'border-purple-200',
-      iconColor: 'text-purple-600',
+      iconColor: 'text-purple-700',
       bgColor: 'bg-purple-50',
     },
     {
@@ -262,9 +261,9 @@ export const WelcomePage: React.FC = () => {
       icon: Package,
       permission: 'master:barang',
       badge: 'Master Barang',
-      color: 'hover:border-emerald-500 hover:shadow-emerald-500/10',
+      hoverBorder: 'hover:border-emerald-500',
       borderColor: 'border-emerald-200',
-      iconColor: 'text-emerald-600',
+      iconColor: 'text-emerald-700',
       bgColor: 'bg-emerald-50',
     },
     {
@@ -274,9 +273,9 @@ export const WelcomePage: React.FC = () => {
       icon: Users,
       permission: 'master:client',
       badge: 'Klien & Mitra',
-      color: 'hover:border-indigo-500 hover:shadow-indigo-500/10',
+      hoverBorder: 'hover:border-indigo-500',
       borderColor: 'border-indigo-200',
-      iconColor: 'text-indigo-600',
+      iconColor: 'text-indigo-700',
       bgColor: 'bg-indigo-50',
     },
     {
@@ -286,10 +285,10 @@ export const WelcomePage: React.FC = () => {
       icon: Tag,
       permission: 'master:kategori',
       badge: 'Akun Kategori',
-      color: 'hover:border-slate-500 hover:shadow-slate-500/10',
+      hoverBorder: 'hover:border-slate-500',
       borderColor: 'border-slate-200',
-      iconColor: 'text-slate-600',
-      bgColor: 'bg-slate-50',
+      iconColor: 'text-slate-700',
+      bgColor: 'bg-slate-100',
     },
     {
       title: 'Manajemen Pengguna & Role',
@@ -298,9 +297,9 @@ export const WelcomePage: React.FC = () => {
       icon: ShieldCheck,
       permission: 'users:read',
       badge: 'RBAC Akses',
-      color: 'hover:border-emerald-500 hover:shadow-emerald-500/10',
+      hoverBorder: 'hover:border-emerald-500',
       borderColor: 'border-emerald-200',
-      iconColor: 'text-emerald-600',
+      iconColor: 'text-emerald-700',
       bgColor: 'bg-emerald-50',
     },
     {
@@ -310,107 +309,105 @@ export const WelcomePage: React.FC = () => {
       icon: History,
       permission: 'logs:read',
       badge: 'Audit Trail',
-      color: 'hover:border-blue-500 hover:shadow-blue-500/10',
+      hoverBorder: 'hover:border-blue-500',
       borderColor: 'border-blue-200',
-      iconColor: 'text-blue-600',
+      iconColor: 'text-blue-700',
       bgColor: 'bg-blue-50',
     },
   ];
 
-  // Filter modul hanya yang diizinkan sesuai permissions pengguna
   const allowedModules = allModules.filter((mod) => hasPermission(user, mod.permission));
 
   return (
     <div className="space-y-6 max-w-7xl mx-auto pb-12">
-      {/* Welcome Banner Card */}
-      <div className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-slate-900 via-slate-800 to-emerald-950 p-6 sm:p-8 text-white shadow-xl border border-slate-800">
-        <div className="absolute top-0 right-0 -mt-10 -mr-10 w-80 h-80 bg-emerald-500/10 rounded-full blur-3xl pointer-events-none" />
-        <div className="relative z-10 flex flex-col md:flex-row items-start md:items-center justify-between gap-6">
-          <div className="space-y-2 max-w-2xl">
-            <div className="inline-flex items-center space-x-2 px-3 py-1 rounded-full bg-emerald-500/20 border border-emerald-500/30 text-emerald-300 text-xs font-semibold">
-              <Sparkles className="w-3.5 h-3.5" />
-              <span>Portal Staf Operasional Bima Pratama ERP 2.0</span>
-            </div>
-            <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-white">
-              Selamat Datang, <span className="text-emerald-400">{user?.name || 'Staf Operasional'}</span>! 👋
+      <div className="bg-white border border-slate-200 rounded-2xl p-6 sm:p-7 shadow-sm">
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-5">
+          <div className="space-y-2 max-w-2xl min-w-0">
+            <p className="text-xs font-semibold uppercase tracking-wider text-emerald-700">
+              Beranda Staf Operasional
+            </p>
+            <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 break-words">
+              Selamat Datang, {user?.name || 'Staf Operasional'}
             </h1>
-            <p className="text-sm text-slate-300 leading-relaxed">
-              Anda terautentikasi dengan hak akses peran <span className="font-bold text-white uppercase px-2 py-0.5 rounded bg-white/10">{user?.role || 'Pengguna'}</span>. 
-              Sistem telah menyesuaikan menu dan modul di bawah ini secara otomatis sesuai dengan tugas dan tanggung jawab harian Anda.
+            <p className="text-sm text-slate-600 leading-relaxed">
+              Peran aktif:{' '}
+              <span className="font-semibold text-slate-900 uppercase px-2 py-0.5 rounded bg-slate-100 border border-slate-200 text-xs">
+                {user?.role || 'Pengguna'}
+              </span>
+              . Pilih modul di bawah ini sesuai hak akses Anda untuk mencatat transaksi dan memantau data operasional.
             </p>
           </div>
 
-          <div className="flex flex-col sm:flex-row md:flex-col items-start md:items-end gap-2 shrink-0 bg-white/5 p-4 rounded-2xl border border-white/10 backdrop-blur-sm">
-            <div className="flex items-center space-x-2 text-xs text-slate-300">
-              <Clock className="w-4 h-4 text-emerald-400" />
+          <div className="flex flex-col items-start md:items-end gap-1.5 shrink-0 bg-slate-50 px-4 py-3 rounded-xl border border-slate-200">
+            <div className="flex items-center gap-2 text-xs font-medium text-slate-700">
+              <Calendar aria-hidden="true" className="w-4 h-4 text-emerald-700 shrink-0" />
               <span>{todayStr}</span>
             </div>
-            <div className="flex items-center space-x-2">
-              <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-              <span className="text-xs font-semibold text-emerald-300">Sistem Aktif & Terhubung</span>
-            </div>
+            <p className="text-xs font-semibold text-slate-600 tabular-nums">
+              {allowedModules.length} modul tersedia untuk akun ini
+            </p>
           </div>
         </div>
       </div>
 
-      {/* Grid Menu yang Diizinkan */}
       <div>
-        <div className="flex items-center justify-between mb-4">
-          <div>
-            <h2 className="text-lg font-bold text-slate-900 tracking-tight flex items-center gap-2">
-              <span>Menu & Tugas Operasional Anda</span>
-              <span className="px-2 py-0.5 rounded-full text-xs font-extrabold bg-emerald-100 text-emerald-800">
-                {allowedModules.length} Modul Aktif
+        <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+          <div className="min-w-0">
+            <h2 className="text-lg font-bold text-slate-900 tracking-tight flex flex-wrap items-center gap-2">
+              <span>Menu Operasional</span>
+              <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-emerald-50 text-emerald-800 border border-emerald-200 tabular-nums">
+                {allowedModules.length} Modul
               </span>
             </h2>
-            <p className="text-xs text-slate-500 mt-0.5">
-              Pilih modul di bawah ini untuk memulai pencatatan dan pengelolaan data operasional harian.
+            <p className="text-xs text-slate-600 mt-0.5">
+              Pilih modul untuk memulai pencatatan dan pengelolaan data harian.
             </p>
           </div>
         </div>
 
         {allowedModules.length === 0 ? (
           <div className="bg-amber-50 border border-amber-200 rounded-2xl p-8 text-center text-amber-900 max-w-xl mx-auto space-y-3">
-            <ShieldAlert className="w-12 h-12 text-amber-600 mx-auto" />
-            <h3 className="font-bold text-base">Belum Ada Izin Menu yang Diberikan</h3>
-            <p className="text-xs text-amber-700 leading-relaxed">
-              Akun Anda saat ini belum memiliki izin akses ke modul transaksi tertentu. Silakan hubungi 
-              <span className="font-semibold"> Administrator</span> atau <span className="font-semibold">Manager</span> untuk mengaktifkan izin permission yang Anda butuhkan.
+            <ShieldAlert aria-hidden="true" className="w-10 h-10 text-amber-700 mx-auto" />
+            <h3 className="font-bold text-base">Belum Ada Izin Menu</h3>
+            <p className="text-xs text-amber-800 leading-relaxed">
+              Akun Anda saat ini belum memiliki izin akses ke modul transaksi. Hubungi Administrator atau Manager untuk mengaktifkan hak akses yang diperlukan.
             </p>
           </div>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-            {allowedModules.map((mod, idx) => {
+            {allowedModules.map((mod) => {
               const Icon = mod.icon;
               return (
                 <Link
-                  key={idx}
+                  key={mod.path}
                   to={mod.path}
-                  className={`group bg-white rounded-2xl p-5 border border-slate-200 shadow-sm transition-all duration-200 flex flex-col justify-between ${mod.color} hover:shadow-lg`}
+                  className={`group bg-white rounded-2xl p-5 border border-slate-200 shadow-sm transition-colors flex flex-col justify-between min-w-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 focus-visible:ring-offset-2 ${mod.hoverBorder} hover:shadow-md`}
                 >
-                  <div className="space-y-3">
-                    <div className="flex items-center justify-between">
-                      <div className={`w-11 h-11 rounded-xl flex items-center justify-center ${mod.bgColor} ${mod.iconColor} border ${mod.borderColor} transition-transform group-hover:scale-105`}>
-                        <Icon className="w-6 h-6" />
+                  <div className="space-y-3 min-w-0">
+                    <div className="flex items-center justify-between gap-2">
+                      <div
+                        className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${mod.bgColor} ${mod.iconColor} border ${mod.borderColor}`}
+                      >
+                        <Icon aria-hidden="true" className="w-5 h-5" />
                       </div>
-                      <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-slate-100 text-slate-600 border border-slate-200">
+                      <span className="px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-slate-100 text-slate-700 border border-slate-200 truncate">
                         {mod.badge}
                       </span>
                     </div>
 
-                    <div>
+                    <div className="min-w-0">
                       <h3 className="font-bold text-slate-900 group-hover:text-emerald-700 transition-colors text-sm sm:text-base">
                         {mod.title}
                       </h3>
-                      <p className="text-xs text-slate-500 mt-1 line-clamp-2 leading-relaxed">
+                      <p className="text-xs text-slate-600 mt-1 line-clamp-2 leading-relaxed">
                         {mod.description}
                       </p>
                     </div>
                   </div>
 
-                  <div className="pt-4 mt-4 border-t border-slate-100 flex items-center justify-between text-xs font-bold text-slate-600 group-hover:text-emerald-600">
+                  <div className="pt-3.5 mt-4 border-t border-slate-100 flex items-center justify-between text-xs font-semibold text-slate-700 group-hover:text-emerald-700">
                     <span>Buka Modul</span>
-                    <ArrowRight className="w-4 h-4 transition-transform group-hover:translate-x-1" />
+                    <ArrowRight aria-hidden="true" className="w-4 h-4 shrink-0" />
                   </div>
                 </Link>
               );
@@ -419,18 +416,15 @@ export const WelcomePage: React.FC = () => {
         )}
       </div>
 
-      {/* Security & Accountability Information Footer */}
-      <div className="bg-slate-50 rounded-2xl p-5 border border-slate-200 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 text-xs text-slate-600">
-        <div className="flex items-center space-x-3">
-          <div className="w-9 h-9 rounded-xl bg-blue-50 text-blue-700 border border-blue-200 flex items-center justify-center shrink-0">
-            <ShieldCheck className="w-5 h-5" />
-          </div>
-          <div>
-            <p className="font-bold text-slate-800">Integritas & Keamanan Akun Bima Pratama</p>
-            <p className="text-slate-500 text-[11px]">
-              Setiap aktivitas pencatatan, perubahan harga, dan transaksi secara otomatis terekam dalam audit trail sistem demi transparansi dan akuntabilitas.
-            </p>
-          </div>
+      <div className="bg-white rounded-2xl p-5 border border-slate-200 flex items-start sm:items-center gap-3 text-xs text-slate-600 shadow-sm">
+        <div className="w-9 h-9 rounded-xl bg-slate-100 text-slate-700 border border-slate-200 flex items-center justify-center shrink-0">
+          <ShieldCheck aria-hidden="true" className="w-5 h-5" />
+        </div>
+        <div className="min-w-0">
+          <p className="font-bold text-slate-900">Pencatatan Audit Trail</p>
+          <p className="text-slate-600 text-xs mt-0.5">
+            Setiap pencatatan transaksi, perubahan harga, dan mutasi stok tersimpan dalam log aktivitas sistem.
+          </p>
         </div>
       </div>
     </div>

@@ -1,11 +1,11 @@
 import React, { useState, useMemo, useEffect } from 'react';
-import { Link } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { apiClient } from '../../lib/api-client';
 import { useAuthStore, hasPermission } from '../../stores/auth.store';
 import { ExportButtonGroup } from '../../components/ExportButtonGroup';
 import { SearchableBarangSelect } from '../../components/SearchableBarangSelect';
-import { exportToExcel, formatDateIndo } from '../../lib/export-utils';
+import { QueryErrorAlert } from '../../components/QueryErrorAlert';
+import { exportToExcel, formatDateIndo, formatRupiah } from '../../lib/export-utils';
 import {
   ClipboardCheck,
   Plus,
@@ -28,7 +28,6 @@ import {
   BarChart3,
   Download,
   CalendarRange,
-  ArrowRightLeft,
 } from 'lucide-react';
 
 interface OpnameRecord {
@@ -139,7 +138,12 @@ export const StokOpnamePage: React.FC = () => {
   };
 
   // 1. Fetch All Barangs for select options
-  const { data: barangsData } = useQuery({
+  const {
+    data: barangsData,
+    isError: isErrorBarangs,
+    error: errorBarangs,
+    refetch: refetchBarangs,
+  } = useQuery({
     queryKey: ['masterBarangsAll'],
     queryFn: async () => {
       const res: any = await apiClient.get('/master/barangs?limit=500');
@@ -165,8 +169,14 @@ export const StokOpnamePage: React.FC = () => {
     });
   }, [barangsData, formKomoditas]);
 
-  // 2. Fetch stock summary for current item to get live stock & average HPP
-  const { data: stockSummaryData } = useQuery({
+  // 2. Fetch stock summary for current item to get stock & average HPP
+  const {
+    data: stockSummaryData,
+    isLoading: isLoadingStock,
+    isError: isErrorStock,
+    error: errorStock,
+    refetch: refetchStock,
+  } = useQuery({
     queryKey: ['stockSummaryOpname'],
     queryFn: async () => {
       const res: any = await apiClient.get('/inventory/summary');
@@ -202,7 +212,13 @@ export const StokOpnamePage: React.FC = () => {
   }, [currentHPP, formBarangId]);
 
   // 3. Fetch Opname History
-  const { data: opnameHistoryResponse, isLoading: isLoadingHistory, refetch: refetchHistory } = useQuery({
+  const {
+    data: opnameHistoryResponse,
+    isLoading: isLoadingHistory,
+    isError: isErrorHistory,
+    error: errorHistory,
+    refetch: refetchHistory,
+  } = useQuery({
     queryKey: ['opnameHistory', filterKomoditas, filterStartDate, filterEndDate, filterSearch],
     queryFn: async () => {
       let url = '/inventory/opname?limit=100';
@@ -387,7 +403,7 @@ export const StokOpnamePage: React.FC = () => {
       return res.data;
     },
     onSuccess: (data) => {
-      showNotification('success', `Stok Opname ${data?.nomorOpname || ''} berhasil disimpan dan jurnal penyesuaian otomatis diposting!`);
+      showNotification('success', `Stok Opname ${data?.nomorOpname || ''} berhasil disimpan dan jurnal penyesuaian dicatat.`);
       queryClient.invalidateQueries({ queryKey: ['opnameHistory'] });
       queryClient.invalidateQueries({ queryKey: ['stockSummaryOpname'] });
       queryClient.invalidateQueries({ queryKey: ['stockGrid'] });
@@ -414,6 +430,10 @@ export const StokOpnamePage: React.FC = () => {
 
   const handleSubmitOpname = (e: React.FormEvent) => {
     e.preventDefault();
+    if (isErrorStock || isLoadingStock) {
+      showNotification('error', 'Data stok sistem belum siap. Muat ulang ringkasan stok sebelum menyimpan opname.');
+      return;
+    }
     if (!formBarangId) {
       showNotification('error', 'Silakan pilih barang yang akan di-opname!');
       return;
@@ -507,6 +527,7 @@ export const StokOpnamePage: React.FC = () => {
   });
 
   const handleOpenEdit = (item: OpnameRecord) => {
+    updateOpnameMutation.reset();
     setEditOpname(item);
     setEditTanggal(item.tanggal ? item.tanggal.slice(0, 10) : todayStr);
     setEditKeterangan(item.keterangan || '');
@@ -543,17 +564,9 @@ export const StokOpnamePage: React.FC = () => {
     });
   };
 
-  const formatRupiah = (val: number) => {
-    return new Intl.NumberFormat('id-ID', {
-      style: 'currency',
-      currency: 'IDR',
-      maximumFractionDigits: 0,
-    }).format(val || 0);
-  };
-
   const handleExportExcel = () => {
     if (!opnameHistoryList || opnameHistoryList.length === 0) {
-      alert('Tidak ada riwayat stok opname untuk diekspor');
+      showNotification('error', 'Tidak ada riwayat stok opname untuk diekspor.');
       return;
     }
 
@@ -598,7 +611,13 @@ export const StokOpnamePage: React.FC = () => {
   };
 
   // Query Monitoring Susut Bulanan (Tab 3)
-  const { data: monitoringResponse, isLoading: isLoadingMonitoring } = useQuery({
+  const {
+    data: monitoringResponse,
+    isLoading: isLoadingMonitoring,
+    isError: isErrorMonitoring,
+    error: errorMonitoring,
+    refetch: refetchMonitoring,
+  } = useQuery({
     queryKey: ['opnameMonitoring', monitoringKomoditas, monitoringStartDate, monitoringEndDate],
     queryFn: async () => {
       let url = '/inventory/opname?limit=3000';
@@ -759,7 +778,7 @@ export const StokOpnamePage: React.FC = () => {
 
   const handleExportMonitoringExcel = () => {
     if (!monitoringData.items.length) {
-      alert('Tidak ada data monitoring susut untuk diekspor pada rentang tanggal ini.');
+      showNotification('error', 'Tidak ada data monitoring susut untuk diekspor pada rentang tanggal ini.');
       return;
     }
 
@@ -807,82 +826,94 @@ export const StokOpnamePage: React.FC = () => {
       {/* Toast Notification */}
       {notification && (
         <div
-          className={`p-4 rounded-xl flex items-center justify-between border shadow-lg transition-all animate-fadeIn ${
+          role={notification.type === 'error' ? 'alert' : 'status'}
+          className={`p-4 rounded-xl flex items-center justify-between gap-3 border shadow-sm transition-colors ${
             notification.type === 'success'
               ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
               : 'bg-rose-50 border-rose-200 text-rose-800'
           }`}
         >
-          <div className="flex items-center space-x-3">
+          <div className="flex items-center gap-3 min-w-0">
             {notification.type === 'success' ? (
-              <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0" />
+              <CheckCircle2 aria-hidden="true" className="w-5 h-5 text-emerald-600 shrink-0" />
             ) : (
-              <AlertCircle className="w-5 h-5 text-rose-600 shrink-0" />
+              <AlertCircle aria-hidden="true" className="w-5 h-5 text-rose-600 shrink-0" />
             )}
-            <span className="text-sm font-medium">{notification.message}</span>
+            <span className="text-sm font-medium break-words">{notification.message}</span>
           </div>
           <button
+            type="button"
+            aria-label="Tutup notifikasi"
             onClick={() => setNotification(null)}
-            className="text-slate-400 hover:text-slate-600"
+            className="text-slate-500 hover:text-slate-700 p-1 rounded-lg shrink-0 cursor-pointer"
           >
-            <X className="w-4 h-4" />
+            <X aria-hidden="true" className="w-4 h-4" />
           </button>
         </div>
       )}
 
       {/* Header Banner */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 bg-white p-6 rounded-2xl border border-slate-200 shadow-sm">
-        <div>
-          <div className="flex items-center space-x-3">
-            <div className="w-10 h-10 rounded-xl bg-amber-500/10 text-amber-600 flex items-center justify-center font-bold">
-              <ClipboardCheck className="w-6 h-6" />
+        <div className="min-w-0">
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 rounded-xl bg-amber-500/10 text-amber-600 flex items-center justify-center font-bold shrink-0">
+              <ClipboardCheck aria-hidden="true" className="w-6 h-6" />
             </div>
-            <div>
+            <div className="min-w-0">
               <h2 className="text-xl font-bold text-slate-800 tracking-tight">
-                Stok Opname & Penyesuaian Fisik
+                Stok Opname &amp; Penyesuaian Fisik
               </h2>
               <p className="text-xs text-slate-500 mt-0.5">
-                Pencatatan opname berkala & pemisahan susut fisik (Bentes, Ceplok, Prok, Kotor, Jumbo, Barang Pakai, Pemakaian Tray) dengan jurnal penyesuaian otomatis
+                Pencatatan opname berkala &amp; pemisahan susut fisik (Bentes, Ceplok, Prok, Kotor, Jumbo, Barang Pakai, Pemakaian Tray) beserta pencatatan jurnal penyesuaian.
               </p>
             </div>
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
           {activeTab === 'LIST' && (
-            <ExportButtonGroup onExportExcel={handleExportExcel} />
+            <ExportButtonGroup
+              onExportExcel={handleExportExcel}
+              disabled={isLoadingHistory || isErrorHistory || opnameHistoryList.length === 0}
+            />
           )}
           <button
+            type="button"
             onClick={() => setActiveTab('LIST')}
-            className={`px-4 py-2.5 rounded-xl text-xs font-semibold flex items-center space-x-2 transition-all ${
+            className={`px-4 py-2.5 rounded-xl text-xs font-semibold flex items-center gap-2 transition-colors cursor-pointer ${
               activeTab === 'LIST'
                 ? 'bg-slate-900 text-white shadow-sm'
                 : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
             }`}
           >
-            <FileText className="w-4 h-4" />
-            <span>Riwayat Opname ({opnameHistoryList.length})</span>
+            <FileText aria-hidden="true" className="w-4 h-4 shrink-0" />
+            <span className="tabular-nums">
+              Riwayat Opname
+              {!isErrorHistory && opnameHistoryResponse ? ` (${opnameHistoryList.length})` : ''}
+            </span>
           </button>
           <button
+            type="button"
             onClick={() => setActiveTab('MONITORING')}
-            className={`px-4 py-2.5 rounded-xl text-xs font-semibold flex items-center space-x-2 transition-all ${
+            className={`px-4 py-2.5 rounded-xl text-xs font-semibold flex items-center gap-2 transition-colors cursor-pointer ${
               activeTab === 'MONITORING'
-                ? 'bg-emerald-600 text-white shadow-sm shadow-emerald-600/30'
+                ? 'bg-emerald-600 text-white shadow-sm'
                 : 'bg-emerald-50 text-emerald-700 hover:bg-emerald-100 border border-emerald-200'
             }`}
           >
-            <BarChart3 className="w-4 h-4" />
-            <span>📊 Monitoring Susut Bulanan</span>
+            <BarChart3 aria-hidden="true" className="w-4 h-4 shrink-0" />
+            <span>Monitoring Susut Bulanan</span>
           </button>
           <button
+            type="button"
             onClick={() => setActiveTab('CREATE')}
-            className={`px-4 py-2.5 rounded-xl text-xs font-semibold flex items-center space-x-2 transition-all ${
+            className={`px-4 py-2.5 rounded-xl text-xs font-semibold flex items-center gap-2 transition-colors cursor-pointer ${
               activeTab === 'CREATE'
-                ? 'bg-blue-600 text-white shadow-sm shadow-blue-600/30'
+                ? 'bg-blue-600 text-white shadow-sm'
                 : 'bg-blue-50 text-blue-700 hover:bg-blue-100 border border-blue-200'
             }`}
           >
-            <Plus className="w-4 h-4" />
+            <Plus aria-hidden="true" className="w-4 h-4 shrink-0" />
             <span>Input Opname Fisik Baru</span>
           </button>
         </div>
@@ -891,11 +922,18 @@ export const StokOpnamePage: React.FC = () => {
       {/* TAB 1: INPUT STOK OPNAME BARU */}
       {activeTab === 'CREATE' && (
         <form onSubmit={handleSubmitOpname} className="space-y-6">
+          {isErrorBarangs && (
+            <QueryErrorAlert title="Gagal memuat daftar barang" error={errorBarangs} onRetry={refetchBarangs} />
+          )}
+          {isErrorStock && (
+            <QueryErrorAlert title="Gagal memuat ringkasan stok gudang" error={errorStock} onRetry={refetchStock} />
+          )}
+
           {/* Step 1: Pilih Komoditas & Barang */}
           <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm space-y-5">
-            <h3 className="text-sm font-bold text-slate-800 uppercase tracking-wider flex items-center space-x-2">
-              <span className="w-5 h-5 rounded-full bg-slate-900 text-white flex items-center justify-center text-xs">1</span>
-              <span>Pilih Komoditas & Barang yang Diperiksa</span>
+            <h3 className="text-sm font-bold text-slate-800 uppercase tracking-wider flex items-center gap-2">
+              <span className="w-5 h-5 rounded-full bg-slate-900 text-white flex items-center justify-center text-xs shrink-0">1</span>
+              <span>Pilih Komoditas &amp; Barang yang Diperiksa</span>
             </h3>
 
             {/* Komoditas Selector Cards */}
@@ -906,13 +944,13 @@ export const StokOpnamePage: React.FC = () => {
                   setFormKomoditas('TELUR');
                   setFormBarangId('');
                 }}
-                className={`p-4 rounded-xl border flex flex-col items-center justify-center space-y-2 transition-all ${
+                className={`p-4 rounded-xl border flex flex-col items-center justify-center gap-2 transition-colors cursor-pointer ${
                   formKomoditas === 'TELUR'
                     ? 'border-emerald-500 bg-emerald-50/50 text-emerald-800 ring-2 ring-emerald-500/20'
                     : 'border-slate-200 hover:bg-slate-50 text-slate-600'
                 }`}
               >
-                <Egg className="w-6 h-6 text-emerald-600" />
+                <Egg aria-hidden="true" className="w-6 h-6 text-emerald-600" />
                 <span className="text-xs font-bold">Komoditas Telur</span>
                 <span className="text-[10px] text-slate-400">Horn, Bebek, Arab, Puyuh</span>
               </button>
@@ -923,13 +961,13 @@ export const StokOpnamePage: React.FC = () => {
                   setFormKomoditas('PAKAN');
                   setFormBarangId('');
                 }}
-                className={`p-4 rounded-xl border flex flex-col items-center justify-center space-y-2 transition-all ${
+                className={`p-4 rounded-xl border flex flex-col items-center justify-center gap-2 transition-colors cursor-pointer ${
                   formKomoditas === 'PAKAN'
                     ? 'border-amber-500 bg-amber-50/50 text-amber-800 ring-2 ring-amber-500/20'
                     : 'border-slate-200 hover:bg-slate-50 text-slate-600'
                 }`}
               >
-                <Wheat className="w-6 h-6 text-amber-600" />
+                <Wheat aria-hidden="true" className="w-6 h-6 text-amber-600" />
                 <span className="text-xs font-bold">Pakan Ternak</span>
                 <span className="text-[10px] text-slate-400">Sentrat, Curah, Jagung</span>
               </button>
@@ -940,14 +978,14 @@ export const StokOpnamePage: React.FC = () => {
                   setFormKomoditas('OBAT');
                   setFormBarangId('');
                 }}
-                className={`p-4 rounded-xl border flex flex-col items-center justify-center space-y-2 transition-all ${
+                className={`p-4 rounded-xl border flex flex-col items-center justify-center gap-2 transition-colors cursor-pointer ${
                   formKomoditas === 'OBAT'
                     ? 'border-indigo-500 bg-indigo-50/50 text-indigo-800 ring-2 ring-indigo-500/20'
                     : 'border-slate-200 hover:bg-slate-50 text-slate-600'
                 }`}
               >
-                <Pill className="w-6 h-6 text-indigo-600" />
-                <span className="text-xs font-bold">Obat & Vitamin</span>
+                <Pill aria-hidden="true" className="w-6 h-6 text-indigo-600" />
+                <span className="text-xs font-bold">Obat &amp; Vitamin</span>
                 <span className="text-[10px] text-slate-400">Vaksin, Suplemen</span>
               </button>
 
@@ -957,38 +995,38 @@ export const StokOpnamePage: React.FC = () => {
                   setFormKomoditas('TRAY');
                   setFormBarangId('');
                 }}
-                className={`p-4 rounded-xl border flex flex-col items-center justify-center space-y-2 transition-all ${
+                className={`p-4 rounded-xl border flex flex-col items-center justify-center gap-2 transition-colors cursor-pointer ${
                   formKomoditas === 'TRAY'
                     ? 'border-teal-500 bg-teal-50/50 text-teal-800 ring-2 ring-teal-500/20'
                     : 'border-slate-200 hover:bg-slate-50 text-slate-600'
                 }`}
               >
-                <Layers className="w-6 h-6 text-teal-600" />
-                <span className="text-xs font-bold">Egg Tray & Rak</span>
+                <Layers aria-hidden="true" className="w-6 h-6 text-teal-600" />
+                <span className="text-xs font-bold">Egg Tray &amp; Rak</span>
                 <span className="text-[10px] text-slate-400">Karton, Plastik, Rak</span>
               </button>
             </div>
 
             {/* Select Barang & Tanggal */}
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4 pt-2">
-              <div className="md:col-span-2">
+              <div className="md:col-span-2 min-w-0">
                 <SearchableBarangSelect
                   barangs={filteredBarangList}
                   value={formBarangId}
                   onChange={(id) => setFormBarangId(id)}
                   stockItems={stockSummaryData || []}
                   label="Pilih Nama Barang"
-                  placeholder="🔍 Ketik atau cari nama / kode barang..."
+                  placeholder="Ketik atau cari nama / kode barang..."
                   required
                 />
               </div>
 
-              <div>
+              <div className="min-w-0">
                 <label className="block text-xs font-bold text-slate-700 mb-1.5">
                   Tanggal Opname Fisik <span className="text-rose-500">*</span>
                 </label>
                 <div className="relative">
-                  <Calendar className="w-4 h-4 absolute left-3.5 top-3 text-slate-400" />
+                  <Calendar aria-hidden="true" className="w-4 h-4 absolute left-3.5 top-3 text-slate-400" />
                   <input
                     type="date"
                     value={formTanggal}
@@ -1000,26 +1038,44 @@ export const StokOpnamePage: React.FC = () => {
               </div>
             </div>
 
-            {/* Real-time Current Stock & HPP Info Card */}
+            {/* Current Stock & HPP Info Card */}
             {formBarangId && (
               <div className="space-y-3">
                 <div className="p-4 bg-slate-50 rounded-xl border border-slate-200 grid grid-cols-1 sm:grid-cols-3 gap-4">
-                  <div>
+                  <div className="min-w-0">
                     <p className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider">Stok Sistem Saat Ini</p>
-                    <p className="text-base font-bold text-slate-800 mt-0.5">
-                      {currentStokSistem.toLocaleString('id-ID')} <span className="text-xs font-normal text-slate-500">{currentSatuan}</span>
+                    <p className="text-base font-bold text-slate-800 font-mono tabular-nums mt-0.5">
+                      {isLoadingStock ? (
+                        '...'
+                      ) : isErrorStock ? (
+                        '-'
+                      ) : (
+                        <>
+                          {currentStokSistem.toLocaleString('id-ID')}{' '}
+                          <span className="text-xs font-sans font-normal text-slate-500">{currentSatuan}</span>
+                        </>
+                      )}
                     </p>
                   </div>
-                  <div>
+                  <div className="min-w-0">
                     <p className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider">Rata-rata Biaya Perolehan (HPP)</p>
-                    <p className="text-base font-bold text-emerald-700 mt-0.5">
-                      {formatRupiah(effectiveHPP)} <span className="text-xs font-normal text-slate-500">/ {currentSatuan}</span>
+                    <p className="text-base font-bold text-emerald-700 font-mono tabular-nums mt-0.5">
+                      {isLoadingStock ? (
+                        '...'
+                      ) : isErrorStock ? (
+                        '-'
+                      ) : (
+                        <>
+                          {formatRupiah(effectiveHPP)}{' '}
+                          <span className="text-xs font-sans font-normal text-slate-500">/ {currentSatuan}</span>
+                        </>
+                      )}
                     </p>
                   </div>
-                  <div>
+                  <div className="min-w-0">
                     <p className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider">Estimasi Nilai Persediaan</p>
-                    <p className="text-base font-bold text-slate-800 mt-0.5 font-mono">
-                      {formatRupiah(currentStokSistem * effectiveHPP)}
+                    <p className="text-base font-bold text-slate-800 mt-0.5 font-mono tabular-nums">
+                      {isLoadingStock ? '...' : isErrorStock ? '-' : formatRupiah(currentStokSistem * effectiveHPP)}
                     </p>
                   </div>
                 </div>
@@ -1027,11 +1083,11 @@ export const StokOpnamePage: React.FC = () => {
                 {/* Input Edit HPP Modal / Harga Perolehan */}
                 <div className="p-3.5 bg-amber-50/60 rounded-xl border border-amber-200 space-y-1.5">
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1">
-                    <label className="text-xs font-bold text-slate-700 flex items-center gap-1.5">
+                    <label className="text-xs font-bold text-slate-700 flex flex-wrap items-center gap-1.5">
                       <span>Harga Satuan / HPP Modal (Rp)</span>
-                      {currentHPP === 0 && (
+                      {!isLoadingStock && !isErrorStock && currentHPP === 0 && (
                         <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800 border border-amber-300">
-                          ⚠️ HPP Dasar Rp 0 (Wajib Diisi)
+                          HPP Dasar Rp 0 (Wajib Diisi)
                         </span>
                       )}
                     </label>
@@ -1047,8 +1103,8 @@ export const StokOpnamePage: React.FC = () => {
                       min="0"
                       value={formCustomHpp}
                       onChange={(e) => setFormCustomHpp(e.target.value)}
-                      placeholder={currentHPP > 0 ? String(currentHPP) : "Masukkan HPP per unit..."}
-                      className="w-full pl-9 pr-3 py-1.5 border border-amber-300 rounded-lg text-xs font-mono font-bold bg-white focus:outline-none focus:ring-2 focus:ring-amber-500"
+                      placeholder={currentHPP > 0 ? String(currentHPP) : 'Masukkan HPP per unit...'}
+                      className="w-full pl-9 pr-3 py-1.5 border border-amber-300 rounded-lg text-xs font-mono tabular-nums font-bold bg-white focus:outline-none focus:ring-2 focus:ring-amber-500"
                     />
                   </div>
                 </div>
@@ -1058,34 +1114,34 @@ export const StokOpnamePage: React.FC = () => {
 
           {/* Step 2: Form Input Susut / Pemakaian Dinamis */}
           <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm space-y-5">
-            <h3 className="text-sm font-bold text-slate-800 uppercase tracking-wider flex items-center space-x-2">
-              <span className="w-5 h-5 rounded-full bg-slate-900 text-white flex items-center justify-center text-xs">2</span>
+            <h3 className="text-sm font-bold text-slate-800 uppercase tracking-wider flex items-center gap-2">
+              <span className="w-5 h-5 rounded-full bg-slate-900 text-white flex items-center justify-center text-xs shrink-0">2</span>
               <span>Rincian Hasil Pemeriksaan Fisik Gudang</span>
             </h3>
 
             {/* A. KASUS TELUR */}
             {formKomoditas === 'TELUR' && (
               <div className="space-y-4">
-                <div className="bg-amber-50/70 border border-amber-200 p-3.5 rounded-xl text-xs text-amber-800 flex items-start space-x-2.5">
-                  <AlertCircle className="w-4 h-4 text-amber-600 mt-0.5 shrink-0" />
-                  <div className="space-y-1">
+                <div className="bg-amber-50/70 border border-amber-200 p-3.5 rounded-xl text-xs text-amber-800 flex items-start gap-2.5">
+                  <AlertCircle aria-hidden="true" className="w-4 h-4 text-amber-600 mt-0.5 shrink-0" />
+                  <div className="space-y-1 min-w-0">
                     <p>
                       <strong>Aturan Akuntansi Stok Opname Telur:</strong> Susut fisik telur dicatat ke akun beban: Bentes (ID 27), Ceplok (ID 28), Prok (ID 29), Kotor (ID 38), dan Jumbo (ID 43). Selisih stok dialokasikan ke Beban Penyesuaian Stok (ID 88).
                     </p>
                     <p className="text-[11px] text-amber-700">
-                      💡 <em>Mendukung input minus ( - ):</em> Jika Selisih minus (-) = stok berkurang. Jika Susut (misal Kotor dibersihkan / salah hitung) minus (-) = koreksi pembalikan beban persediaan normal (D: Persediaan, K: Beban).
+                      <em>Mendukung input minus (-):</em> Jika Selisih minus (-) berarti stok berkurang. Jika Susut (misal Kotor dibersihkan atau salah hitung) minus (-) berarti koreksi pembalikan beban persediaan normal (D: Persediaan, K: Beban).
                     </p>
                   </div>
                 </div>
 
                 <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
                   {/* Selisih Stok (Kat. 88) */}
-                  <div className="p-3 bg-amber-50/60 rounded-xl border border-amber-200 space-y-1">
-                    <div className="flex items-center justify-between">
+                  <div className="p-3 bg-amber-50/60 rounded-xl border border-amber-200 space-y-1 min-w-0">
+                    <div className="flex items-center justify-between gap-1">
                       <label className="block text-[11px] font-bold text-amber-900">
                         Selisih Stok ({currentSatuan})
                       </label>
-                      <span className="text-[9px] font-bold px-1 rounded bg-amber-200 text-amber-800">Kat. 88</span>
+                      <span className="text-[9px] font-bold px-1 rounded bg-amber-200 text-amber-800 shrink-0">Kat. 88</span>
                     </div>
                     <input
                       type="number"
@@ -1093,9 +1149,9 @@ export const StokOpnamePage: React.FC = () => {
                       placeholder="Contoh: -2 atau +2"
                       value={formSelisihStok}
                       onChange={(e) => setFormSelisihStok(e.target.value)}
-                      className="w-full px-3 py-2 rounded-lg border border-amber-200 text-xs font-semibold focus:ring-2 focus:ring-amber-500 bg-white"
+                      className="w-full px-3 py-2 rounded-lg border border-amber-200 text-xs font-semibold tabular-nums focus:ring-2 focus:ring-amber-500 bg-white"
                     />
-                    <p className="text-[10px] text-amber-800/80 font-medium truncate">
+                    <p className="text-[10px] text-amber-800/80 font-medium truncate tabular-nums">
                       {selisihStokNum < 0
                         ? `(D) Beban: ${formatRupiah(Math.abs(selisihStokNum) * currentHPP)}`
                         : selisihStokNum > 0
@@ -1105,12 +1161,12 @@ export const StokOpnamePage: React.FC = () => {
                   </div>
 
                   {/* Bentes (Kat. 27) */}
-                  <div className="p-3 bg-slate-50 rounded-xl border border-slate-200 space-y-1">
-                    <div className="flex items-center justify-between">
+                  <div className="p-3 bg-slate-50 rounded-xl border border-slate-200 space-y-1 min-w-0">
+                    <div className="flex items-center justify-between gap-1">
                       <label className="block text-[11px] font-bold text-slate-700">
                         Bentes ({currentSatuan})
                       </label>
-                      <span className="text-[9px] font-bold px-1 rounded bg-slate-200 text-slate-700">Kat. 27</span>
+                      <span className="text-[9px] font-bold px-1 rounded bg-slate-200 text-slate-700 shrink-0">Kat. 27</span>
                     </div>
                     <input
                       type="number"
@@ -1118,9 +1174,9 @@ export const StokOpnamePage: React.FC = () => {
                       placeholder="0"
                       value={formBentes}
                       onChange={(e) => setFormBentes(e.target.value)}
-                      className="w-full px-3 py-2 rounded-lg border border-slate-200 text-xs font-semibold focus:ring-2 focus:ring-emerald-500 bg-white"
+                      className="w-full px-3 py-2 rounded-lg border border-slate-200 text-xs font-semibold tabular-nums focus:ring-2 focus:ring-emerald-500 bg-white"
                     />
-                    <p className="text-[10px] text-slate-500 font-medium truncate">
+                    <p className="text-[10px] text-slate-500 font-medium truncate tabular-nums">
                       {bentesNum < 0
                         ? `(K) Koreksi: ${formatRupiah(Math.abs(bentesNum) * currentHPP)}`
                         : bentesNum > 0
@@ -1130,12 +1186,12 @@ export const StokOpnamePage: React.FC = () => {
                   </div>
 
                   {/* Ceplok (Kat. 28) */}
-                  <div className="p-3 bg-slate-50 rounded-xl border border-slate-200 space-y-1">
-                    <div className="flex items-center justify-between">
+                  <div className="p-3 bg-slate-50 rounded-xl border border-slate-200 space-y-1 min-w-0">
+                    <div className="flex items-center justify-between gap-1">
                       <label className="block text-[11px] font-bold text-slate-700">
                         Ceplok ({currentSatuan})
                       </label>
-                      <span className="text-[9px] font-bold px-1 rounded bg-slate-200 text-slate-700">Kat. 28</span>
+                      <span className="text-[9px] font-bold px-1 rounded bg-slate-200 text-slate-700 shrink-0">Kat. 28</span>
                     </div>
                     <input
                       type="number"
@@ -1143,9 +1199,9 @@ export const StokOpnamePage: React.FC = () => {
                       placeholder="0"
                       value={formCeplok}
                       onChange={(e) => setFormCeplok(e.target.value)}
-                      className="w-full px-3 py-2 rounded-lg border border-slate-200 text-xs font-semibold focus:ring-2 focus:ring-emerald-500 bg-white"
+                      className="w-full px-3 py-2 rounded-lg border border-slate-200 text-xs font-semibold tabular-nums focus:ring-2 focus:ring-emerald-500 bg-white"
                     />
-                    <p className="text-[10px] text-slate-500 font-medium truncate">
+                    <p className="text-[10px] text-slate-500 font-medium truncate tabular-nums">
                       {ceplokNum < 0
                         ? `(K) Koreksi: ${formatRupiah(Math.abs(ceplokNum) * currentHPP)}`
                         : ceplokNum > 0
@@ -1155,12 +1211,12 @@ export const StokOpnamePage: React.FC = () => {
                   </div>
 
                   {/* Prok (Kat. 29) */}
-                  <div className="p-3 bg-slate-50 rounded-xl border border-slate-200 space-y-1">
-                    <div className="flex items-center justify-between">
+                  <div className="p-3 bg-slate-50 rounded-xl border border-slate-200 space-y-1 min-w-0">
+                    <div className="flex items-center justify-between gap-1">
                       <label className="block text-[11px] font-bold text-slate-700">
                         Prok ({currentSatuan})
                       </label>
-                      <span className="text-[9px] font-bold px-1 rounded bg-slate-200 text-slate-700">Kat. 29</span>
+                      <span className="text-[9px] font-bold px-1 rounded bg-slate-200 text-slate-700 shrink-0">Kat. 29</span>
                     </div>
                     <input
                       type="number"
@@ -1168,9 +1224,9 @@ export const StokOpnamePage: React.FC = () => {
                       placeholder="0"
                       value={formProk}
                       onChange={(e) => setFormProk(e.target.value)}
-                      className="w-full px-3 py-2 rounded-lg border border-slate-200 text-xs font-semibold focus:ring-2 focus:ring-emerald-500 bg-white"
+                      className="w-full px-3 py-2 rounded-lg border border-slate-200 text-xs font-semibold tabular-nums focus:ring-2 focus:ring-emerald-500 bg-white"
                     />
-                    <p className="text-[10px] text-slate-500 font-medium truncate">
+                    <p className="text-[10px] text-slate-500 font-medium truncate tabular-nums">
                       {prokNum < 0
                         ? `(K) Koreksi: ${formatRupiah(Math.abs(prokNum) * currentHPP)}`
                         : prokNum > 0
@@ -1180,12 +1236,12 @@ export const StokOpnamePage: React.FC = () => {
                   </div>
 
                   {/* Kotor (Kat. 40) */}
-                  <div className="p-3 bg-slate-50 rounded-xl border border-slate-200 space-y-1">
-                    <div className="flex items-center justify-between">
+                  <div className="p-3 bg-slate-50 rounded-xl border border-slate-200 space-y-1 min-w-0">
+                    <div className="flex items-center justify-between gap-1">
                       <label className="block text-[11px] font-bold text-slate-700">
                         Kotor ({currentSatuan})
                       </label>
-                      <span className="text-[9px] font-bold px-1 rounded bg-slate-200 text-slate-700">Kat. 40</span>
+                      <span className="text-[9px] font-bold px-1 rounded bg-slate-200 text-slate-700 shrink-0">Kat. 40</span>
                     </div>
                     <input
                       type="number"
@@ -1193,9 +1249,9 @@ export const StokOpnamePage: React.FC = () => {
                       placeholder="0"
                       value={formKotor}
                       onChange={(e) => setFormKotor(e.target.value)}
-                      className="w-full px-3 py-2 rounded-lg border border-slate-200 text-xs font-semibold focus:ring-2 focus:ring-emerald-500 bg-white"
+                      className="w-full px-3 py-2 rounded-lg border border-slate-200 text-xs font-semibold tabular-nums focus:ring-2 focus:ring-emerald-500 bg-white"
                     />
-                    <p className="text-[10px] text-slate-500 font-medium truncate">
+                    <p className="text-[10px] text-slate-500 font-medium truncate tabular-nums">
                       {kotorNum < 0
                         ? `(K) Koreksi: ${formatRupiah(Math.abs(kotorNum) * currentHPP)}`
                         : kotorNum > 0
@@ -1205,12 +1261,12 @@ export const StokOpnamePage: React.FC = () => {
                   </div>
 
                   {/* Jumbo (Kat. 45) */}
-                  <div className="p-3 bg-slate-50 rounded-xl border border-slate-200 space-y-1">
-                    <div className="flex items-center justify-between">
+                  <div className="p-3 bg-slate-50 rounded-xl border border-slate-200 space-y-1 min-w-0">
+                    <div className="flex items-center justify-between gap-1">
                       <label className="block text-[11px] font-bold text-slate-700">
                         Jumbo ({currentSatuan})
                       </label>
-                      <span className="text-[9px] font-bold px-1 rounded bg-slate-200 text-slate-700">Kat. 45</span>
+                      <span className="text-[9px] font-bold px-1 rounded bg-slate-200 text-slate-700 shrink-0">Kat. 45</span>
                     </div>
                     <input
                       type="number"
@@ -1218,9 +1274,9 @@ export const StokOpnamePage: React.FC = () => {
                       placeholder="0"
                       value={formJumbo}
                       onChange={(e) => setFormJumbo(e.target.value)}
-                      className="w-full px-3 py-2 rounded-lg border border-slate-200 text-xs font-semibold focus:ring-2 focus:ring-emerald-500 bg-white"
+                      className="w-full px-3 py-2 rounded-lg border border-slate-200 text-xs font-semibold tabular-nums focus:ring-2 focus:ring-emerald-500 bg-white"
                     />
-                    <p className="text-[10px] text-slate-500 font-medium truncate">
+                    <p className="text-[10px] text-slate-500 font-medium truncate tabular-nums">
                       {jumboNum < 0
                         ? `(K) Koreksi: ${formatRupiah(Math.abs(jumboNum) * currentHPP)}`
                         : jumboNum > 0
@@ -1241,10 +1297,10 @@ export const StokOpnamePage: React.FC = () => {
                       placeholder={`Estimasi sistem: ${estimatedStokFisik.toFixed(2)}`}
                       value={formStokFisikUtuh}
                       onChange={(e) => setFormStokFisikUtuh(e.target.value)}
-                      className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-xs font-semibold focus:ring-2 focus:ring-emerald-500 bg-white"
+                      className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-xs font-semibold tabular-nums focus:ring-2 focus:ring-emerald-500 bg-white"
                     />
-                    <p className="text-[11px] text-slate-400 mt-1">
-                      Kosongkan untuk otomatis menggunakan (Stok Sistem - Total Susut = {estimatedStokFisik.toFixed(2)} {currentSatuan})
+                    <p className="text-[11px] text-slate-400 mt-1 tabular-nums">
+                      Kosongkan untuk memakai estimasi sistem (Stok Sistem - Total Susut = {estimatedStokFisik.toFixed(2)} {currentSatuan})
                     </p>
                   </div>
 
@@ -1267,26 +1323,26 @@ export const StokOpnamePage: React.FC = () => {
             {/* B. KASUS PAKAN */}
             {formKomoditas === 'PAKAN' && (
               <div className="space-y-4">
-                <div className="bg-amber-50/70 border border-amber-200 p-3.5 rounded-xl text-xs text-amber-800 flex items-start space-x-2.5">
-                  <AlertCircle className="w-4 h-4 text-amber-600 mt-0.5 shrink-0" />
-                  <div className="space-y-1">
+                <div className="bg-amber-50/70 border border-amber-200 p-3.5 rounded-xl text-xs text-amber-800 flex items-start gap-2.5">
+                  <AlertCircle aria-hidden="true" className="w-4 h-4 text-amber-600 mt-0.5 shrink-0" />
+                  <div className="space-y-1 min-w-0">
                     <p>
                       <strong>Aturan Akuntansi Stok Opname Pakan:</strong> Pakan rusak, kadaluarsa, atau afkir dicatat ke akun <strong>Beban Barang Kadaluarsa (ID 30)</strong>. Selisih timbangan fisik vs catatan sistem dibukukan ke <strong>Beban Penyesuaian Stok (ID 88)</strong> berpasangan dengan <strong>Persediaan Pakan (ID 60)</strong>.
                     </p>
                     <p className="text-[11px] text-amber-700">
-                      💡 <em>Mendukung input minus ( - ):</em> Jika Selisih minus (-) = stok berkurang (Debit: Beban Penyesuaian Kat. 88, Kredit: Persediaan). Jika Susut/Rusak minus (-) = koreksi pembalikan (Debit: Persediaan, Kredit: Beban Kat. 30).
+                      <em>Mendukung input minus (-):</em> Jika Selisih minus (-) berarti stok berkurang (Debit: Beban Penyesuaian Kat. 88, Kredit: Persediaan). Jika Susut/Rusak minus (-) berarti koreksi pembalikan (Debit: Persediaan, Kredit: Beban Kat. 30).
                     </p>
                   </div>
                 </div>
 
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                   {/* Selisih Stok (Kat. 88) */}
-                  <div className="p-3 bg-amber-50/60 rounded-xl border border-amber-200 space-y-1">
-                    <div className="flex items-center justify-between">
+                  <div className="p-3 bg-amber-50/60 rounded-xl border border-amber-200 space-y-1 min-w-0">
+                    <div className="flex items-center justify-between gap-1">
                       <label className="block text-[11px] font-bold text-amber-900">
                         Selisih Stok ({currentSatuan})
                       </label>
-                      <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-amber-200 text-amber-800">Kat. 88</span>
+                      <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-amber-200 text-amber-800 shrink-0">Kat. 88</span>
                     </div>
                     <input
                       type="number"
@@ -1294,9 +1350,9 @@ export const StokOpnamePage: React.FC = () => {
                       placeholder="Contoh: -2 atau +2"
                       value={formSelisihStok}
                       onChange={(e) => setFormSelisihStok(e.target.value)}
-                      className="w-full px-3 py-2 rounded-lg border border-amber-200 text-xs font-semibold focus:ring-2 focus:ring-amber-500 bg-white"
+                      className="w-full px-3 py-2 rounded-lg border border-amber-200 text-xs font-semibold tabular-nums focus:ring-2 focus:ring-amber-500 bg-white"
                     />
-                    <p className="text-[10px] text-amber-800/80 font-medium truncate">
+                    <p className="text-[10px] text-amber-800/80 font-medium truncate tabular-nums">
                       {selisihStokNum < 0
                         ? `(D) Beban: ${formatRupiah(Math.abs(selisihStokNum) * currentHPP)}`
                         : selisihStokNum > 0
@@ -1306,12 +1362,12 @@ export const StokOpnamePage: React.FC = () => {
                   </div>
 
                   {/* Pakan Rusak / Kadaluarsa (Kat. 30) */}
-                  <div className="p-3 bg-slate-50 rounded-xl border border-slate-200 space-y-1">
-                    <div className="flex items-center justify-between">
+                  <div className="p-3 bg-slate-50 rounded-xl border border-slate-200 space-y-1 min-w-0">
+                    <div className="flex items-center justify-between gap-1">
                       <label className="block text-[11px] font-bold text-slate-800">
                         Pakan Rusak / Kadaluarsa ({currentSatuan})
                       </label>
-                      <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-slate-200 text-slate-700">Kat. 30</span>
+                      <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-slate-200 text-slate-700 shrink-0">Kat. 30</span>
                     </div>
                     <input
                       type="number"
@@ -1319,9 +1375,9 @@ export const StokOpnamePage: React.FC = () => {
                       placeholder="0"
                       value={formBarangPakai}
                       onChange={(e) => setFormBarangPakai(e.target.value)}
-                      className="w-full px-3 py-2 rounded-lg border border-slate-200 text-xs font-semibold focus:ring-2 focus:ring-emerald-500 bg-white"
+                      className="w-full px-3 py-2 rounded-lg border border-slate-200 text-xs font-semibold tabular-nums focus:ring-2 focus:ring-emerald-500 bg-white"
                     />
-                    <p className="text-[10px] text-slate-500 font-medium truncate">
+                    <p className="text-[10px] text-slate-500 font-medium truncate tabular-nums">
                       {barangPakaiNum < 0
                         ? `(K) Koreksi: ${formatRupiah(Math.abs(barangPakaiNum) * currentHPP)}`
                         : barangPakaiNum > 0
@@ -1331,12 +1387,12 @@ export const StokOpnamePage: React.FC = () => {
                   </div>
 
                   {/* Sisa Fisik Tersedia */}
-                  <div className="p-3 bg-slate-50 rounded-xl border border-slate-200 space-y-1">
-                    <div className="flex items-center justify-between">
+                  <div className="p-3 bg-slate-50 rounded-xl border border-slate-200 space-y-1 min-w-0">
+                    <div className="flex items-center justify-between gap-1">
                       <label className="block text-[11px] font-bold text-slate-800">
                         Stok Fisik Bagus ({currentSatuan})
                       </label>
-                      <span className="text-[9px] font-normal text-slate-400">Opsional</span>
+                      <span className="text-[9px] font-normal text-slate-400 shrink-0">Opsional</span>
                     </div>
                     <input
                       type="number"
@@ -1344,10 +1400,10 @@ export const StokOpnamePage: React.FC = () => {
                       placeholder={`Estimasi: ${estimatedStokFisik.toFixed(2)}`}
                       value={formStokFisikBagus}
                       onChange={(e) => setFormStokFisikBagus(e.target.value)}
-                      className="w-full px-3 py-2 rounded-lg border border-slate-200 text-xs font-semibold focus:ring-2 focus:ring-emerald-500 bg-white"
+                      className="w-full px-3 py-2 rounded-lg border border-slate-200 text-xs font-semibold tabular-nums focus:ring-2 focus:ring-emerald-500 bg-white"
                     />
-                    <p className="text-[10px] text-slate-400 font-medium truncate">
-                      Otomatis: {estimatedStokFisik.toFixed(2)} {currentSatuan}
+                    <p className="text-[10px] text-slate-400 font-medium truncate tabular-nums">
+                      Estimasi: {estimatedStokFisik.toFixed(2)} {currentSatuan}
                     </p>
                   </div>
                 </div>
@@ -1370,26 +1426,26 @@ export const StokOpnamePage: React.FC = () => {
             {/* C. KASUS OBAT */}
             {formKomoditas === 'OBAT' && (
               <div className="space-y-4">
-                <div className="bg-amber-50/70 border border-amber-200 p-3.5 rounded-xl text-xs text-amber-800 flex items-start space-x-2.5">
-                  <AlertCircle className="w-4 h-4 text-amber-600 mt-0.5 shrink-0" />
-                  <div className="space-y-1">
+                <div className="bg-amber-50/70 border border-amber-200 p-3.5 rounded-xl text-xs text-amber-800 flex items-start gap-2.5">
+                  <AlertCircle aria-hidden="true" className="w-4 h-4 text-amber-600 mt-0.5 shrink-0" />
+                  <div className="space-y-1 min-w-0">
                     <p>
                       <strong>Aturan Akuntansi Stok Opname Obat:</strong> Obat expired, kemasan pecah/bocor, atau kadaluarsa dicatat ke akun <strong>Beban Barang Kadaluarsa (ID 30)</strong>. Selisih fisik barang tercatat ke <strong>Beban Penyesuaian Stok (ID 88)</strong> berpasangan dengan <strong>Persediaan Obat-Obatan (ID 61)</strong>.
                     </p>
                     <p className="text-[11px] text-amber-700">
-                      💡 <em>Mendukung input minus ( - ):</em> Jika Selisih minus (-) = stok berkurang (Debit: Beban Penyesuaian Kat. 88, Kredit: Persediaan). Jika Expired/Rusak minus (-) = koreksi pembalikan (Debit: Persediaan, Kredit: Beban Kat. 30).
+                      <em>Mendukung input minus (-):</em> Jika Selisih minus (-) berarti stok berkurang (Debit: Beban Penyesuaian Kat. 88, Kredit: Persediaan). Jika Expired/Rusak minus (-) berarti koreksi pembalikan (Debit: Persediaan, Kredit: Beban Kat. 30).
                     </p>
                   </div>
                 </div>
 
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                   {/* Selisih Stok (Kat. 88) */}
-                  <div className="p-3 bg-amber-50/60 rounded-xl border border-amber-200 space-y-1">
-                    <div className="flex items-center justify-between">
+                  <div className="p-3 bg-amber-50/60 rounded-xl border border-amber-200 space-y-1 min-w-0">
+                    <div className="flex items-center justify-between gap-1">
                       <label className="block text-[11px] font-bold text-amber-900">
                         Selisih Stok ({currentSatuan})
                       </label>
-                      <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-amber-200 text-amber-800">Kat. 88</span>
+                      <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-amber-200 text-amber-800 shrink-0">Kat. 88</span>
                     </div>
                     <input
                       type="number"
@@ -1397,9 +1453,9 @@ export const StokOpnamePage: React.FC = () => {
                       placeholder="Contoh: -2 atau +2"
                       value={formSelisihStok}
                       onChange={(e) => setFormSelisihStok(e.target.value)}
-                      className="w-full px-3 py-2 rounded-lg border border-amber-200 text-xs font-semibold focus:ring-2 focus:ring-amber-500 bg-white"
+                      className="w-full px-3 py-2 rounded-lg border border-amber-200 text-xs font-semibold tabular-nums focus:ring-2 focus:ring-amber-500 bg-white"
                     />
-                    <p className="text-[10px] text-amber-800/80 font-medium truncate">
+                    <p className="text-[10px] text-amber-800/80 font-medium truncate tabular-nums">
                       {selisihStokNum < 0
                         ? `(D) Beban: ${formatRupiah(Math.abs(selisihStokNum) * currentHPP)}`
                         : selisihStokNum > 0
@@ -1409,12 +1465,12 @@ export const StokOpnamePage: React.FC = () => {
                   </div>
 
                   {/* Obat Expired / Rusak (Kat. 30) */}
-                  <div className="p-3 bg-slate-50 rounded-xl border border-slate-200 space-y-1">
-                    <div className="flex items-center justify-between">
+                  <div className="p-3 bg-slate-50 rounded-xl border border-slate-200 space-y-1 min-w-0">
+                    <div className="flex items-center justify-between gap-1">
                       <label className="block text-[11px] font-bold text-slate-800">
                         Obat Expired / Rusak ({currentSatuan})
                       </label>
-                      <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-slate-200 text-slate-700">Kat. 30</span>
+                      <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-slate-200 text-slate-700 shrink-0">Kat. 30</span>
                     </div>
                     <input
                       type="number"
@@ -1422,9 +1478,9 @@ export const StokOpnamePage: React.FC = () => {
                       placeholder="0"
                       value={formBarangPakai}
                       onChange={(e) => setFormBarangPakai(e.target.value)}
-                      className="w-full px-3 py-2 rounded-lg border border-slate-200 text-xs font-semibold focus:ring-2 focus:ring-emerald-500 bg-white"
+                      className="w-full px-3 py-2 rounded-lg border border-slate-200 text-xs font-semibold tabular-nums focus:ring-2 focus:ring-emerald-500 bg-white"
                     />
-                    <p className="text-[10px] text-slate-500 font-medium truncate">
+                    <p className="text-[10px] text-slate-500 font-medium truncate tabular-nums">
                       {barangPakaiNum < 0
                         ? `(K) Koreksi: ${formatRupiah(Math.abs(barangPakaiNum) * currentHPP)}`
                         : barangPakaiNum > 0
@@ -1434,12 +1490,12 @@ export const StokOpnamePage: React.FC = () => {
                   </div>
 
                   {/* Sisa Fisik Tersedia */}
-                  <div className="p-3 bg-slate-50 rounded-xl border border-slate-200 space-y-1">
-                    <div className="flex items-center justify-between">
+                  <div className="p-3 bg-slate-50 rounded-xl border border-slate-200 space-y-1 min-w-0">
+                    <div className="flex items-center justify-between gap-1">
                       <label className="block text-[11px] font-bold text-slate-800">
                         Stok Fisik Bagus ({currentSatuan})
                       </label>
-                      <span className="text-[9px] font-normal text-slate-400">Opsional</span>
+                      <span className="text-[9px] font-normal text-slate-400 shrink-0">Opsional</span>
                     </div>
                     <input
                       type="number"
@@ -1447,10 +1503,10 @@ export const StokOpnamePage: React.FC = () => {
                       placeholder={`Estimasi: ${estimatedStokFisik.toFixed(2)}`}
                       value={formStokFisikBagus}
                       onChange={(e) => setFormStokFisikBagus(e.target.value)}
-                      className="w-full px-3 py-2 rounded-lg border border-slate-200 text-xs font-semibold focus:ring-2 focus:ring-emerald-500 bg-white"
+                      className="w-full px-3 py-2 rounded-lg border border-slate-200 text-xs font-semibold tabular-nums focus:ring-2 focus:ring-emerald-500 bg-white"
                     />
-                    <p className="text-[10px] text-slate-400 font-medium truncate">
-                      Otomatis: {estimatedStokFisik.toFixed(2)} {currentSatuan}
+                    <p className="text-[10px] text-slate-400 font-medium truncate tabular-nums">
+                      Estimasi: {estimatedStokFisik.toFixed(2)} {currentSatuan}
                     </p>
                   </div>
                 </div>
@@ -1473,26 +1529,26 @@ export const StokOpnamePage: React.FC = () => {
             {/* D. KASUS TRAY */}
             {formKomoditas === 'TRAY' && (
               <div className="space-y-4">
-                <div className="bg-amber-50/70 border border-amber-200 p-3.5 rounded-xl text-xs text-amber-800 flex items-start space-x-2.5">
-                  <AlertCircle className="w-4 h-4 text-amber-600 mt-0.5 shrink-0" />
-                  <div className="space-y-1">
+                <div className="bg-amber-50/70 border border-amber-200 p-3.5 rounded-xl text-xs text-amber-800 flex items-start gap-2.5">
+                  <AlertCircle aria-hidden="true" className="w-4 h-4 text-amber-600 mt-0.5 shrink-0" />
+                  <div className="space-y-1 min-w-0">
                     <p>
                       <strong>Aturan Akuntansi Stok Opname Tray:</strong> Tray rusak atau terpakai operasional dicatat ke akun <strong>Beban Tray Terpakai (ID 42)</strong>. Selisih fisik stok dibukukan ke <strong>Beban Penyesuaian Stok (ID 88)</strong> berpasangan dengan <strong>Persediaan Tray (ID 62)</strong>.
                     </p>
                     <p className="text-[11px] text-amber-700">
-                      💡 <em>Mendukung input minus ( - ):</em> Jika Selisih minus (-) = stok berkurang (Debit: Beban Penyesuaian Kat. 88, Kredit: Persediaan). Jika Pemakaian Tray minus (-) = koreksi pembalikan (Debit: Persediaan, Kredit: Beban Kat. 42).
+                      <em>Mendukung input minus (-):</em> Jika Selisih minus (-) berarti stok berkurang (Debit: Beban Penyesuaian Kat. 88, Kredit: Persediaan). Jika Pemakaian Tray minus (-) berarti koreksi pembalikan (Debit: Persediaan, Kredit: Beban Kat. 42).
                     </p>
                   </div>
                 </div>
 
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                   {/* Selisih Stok (Kat. 88) */}
-                  <div className="p-3 bg-amber-50/60 rounded-xl border border-amber-200 space-y-1">
-                    <div className="flex items-center justify-between">
+                  <div className="p-3 bg-amber-50/60 rounded-xl border border-amber-200 space-y-1 min-w-0">
+                    <div className="flex items-center justify-between gap-1">
                       <label className="block text-[11px] font-bold text-amber-900">
                         Selisih Stok ({currentSatuan})
                       </label>
-                      <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-amber-200 text-amber-800">Kat. 88</span>
+                      <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-amber-200 text-amber-800 shrink-0">Kat. 88</span>
                     </div>
                     <input
                       type="number"
@@ -1500,9 +1556,9 @@ export const StokOpnamePage: React.FC = () => {
                       placeholder="Contoh: -2 atau +2"
                       value={formSelisihStok}
                       onChange={(e) => setFormSelisihStok(e.target.value)}
-                      className="w-full px-3 py-2 rounded-lg border border-amber-200 text-xs font-semibold focus:ring-2 focus:ring-amber-500 bg-white"
+                      className="w-full px-3 py-2 rounded-lg border border-amber-200 text-xs font-semibold tabular-nums focus:ring-2 focus:ring-amber-500 bg-white"
                     />
-                    <p className="text-[10px] text-amber-800/80 font-medium truncate">
+                    <p className="text-[10px] text-amber-800/80 font-medium truncate tabular-nums">
                       {selisihStokNum < 0
                         ? `(D) Beban: ${formatRupiah(Math.abs(selisihStokNum) * currentHPP)}`
                         : selisihStokNum > 0
@@ -1512,12 +1568,12 @@ export const StokOpnamePage: React.FC = () => {
                   </div>
 
                   {/* Pemakaian / Tray Rusak (Kat. 42) */}
-                  <div className="p-3 bg-slate-50 rounded-xl border border-slate-200 space-y-1">
-                    <div className="flex items-center justify-between">
+                  <div className="p-3 bg-slate-50 rounded-xl border border-slate-200 space-y-1 min-w-0">
+                    <div className="flex items-center justify-between gap-1">
                       <label className="block text-[11px] font-bold text-slate-800">
                         Pemakaian / Tray Rusak ({currentSatuan})
                       </label>
-                      <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-slate-200 text-slate-700">Kat. 42</span>
+                      <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-slate-200 text-slate-700 shrink-0">Kat. 42</span>
                     </div>
                     <input
                       type="number"
@@ -1525,9 +1581,9 @@ export const StokOpnamePage: React.FC = () => {
                       placeholder="0"
                       value={formPemakaianTray}
                       onChange={(e) => setFormPemakaianTray(e.target.value)}
-                      className="w-full px-3 py-2 rounded-lg border border-slate-200 text-xs font-semibold focus:ring-2 focus:ring-emerald-500 bg-white"
+                      className="w-full px-3 py-2 rounded-lg border border-slate-200 text-xs font-semibold tabular-nums focus:ring-2 focus:ring-emerald-500 bg-white"
                     />
-                    <p className="text-[10px] text-slate-500 font-medium truncate">
+                    <p className="text-[10px] text-slate-500 font-medium truncate tabular-nums">
                       {pemakaianTrayNum < 0
                         ? `(K) Koreksi: ${formatRupiah(Math.abs(pemakaianTrayNum) * currentHPP)}`
                         : pemakaianTrayNum > 0
@@ -1537,12 +1593,12 @@ export const StokOpnamePage: React.FC = () => {
                   </div>
 
                   {/* Sisa Fisik Baik */}
-                  <div className="p-3 bg-slate-50 rounded-xl border border-slate-200 space-y-1">
-                    <div className="flex items-center justify-between">
+                  <div className="p-3 bg-slate-50 rounded-xl border border-slate-200 space-y-1 min-w-0">
+                    <div className="flex items-center justify-between gap-1">
                       <label className="block text-[11px] font-bold text-slate-800">
                         Stok Fisik Baik ({currentSatuan})
                       </label>
-                      <span className="text-[9px] font-normal text-slate-400">Opsional</span>
+                      <span className="text-[9px] font-normal text-slate-400 shrink-0">Opsional</span>
                     </div>
                     <input
                       type="number"
@@ -1550,10 +1606,10 @@ export const StokOpnamePage: React.FC = () => {
                       placeholder={`Estimasi: ${estimatedStokFisik.toFixed(2)}`}
                       value={formStokFisikBagus}
                       onChange={(e) => setFormStokFisikBagus(e.target.value)}
-                      className="w-full px-3 py-2 rounded-lg border border-slate-200 text-xs font-semibold focus:ring-2 focus:ring-emerald-500 bg-white"
+                      className="w-full px-3 py-2 rounded-lg border border-slate-200 text-xs font-semibold tabular-nums focus:ring-2 focus:ring-emerald-500 bg-white"
                     />
-                    <p className="text-[10px] text-slate-400 font-medium truncate">
-                      Otomatis: {estimatedStokFisik.toFixed(2)} {currentSatuan}
+                    <p className="text-[10px] text-slate-400 font-medium truncate tabular-nums">
+                      Estimasi: {estimatedStokFisik.toFixed(2)} {currentSatuan}
                     </p>
                   </div>
                 </div>
@@ -1574,16 +1630,16 @@ export const StokOpnamePage: React.FC = () => {
             )}
           </div>
 
-          {/* Step 3: Preview Jurnal Akuntansi Otomatis (Live Simulation) */}
+          {/* Step 3: Preview Jurnal Akuntansi (Simulasi) */}
           <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm space-y-4">
-            <div className="flex items-center justify-between">
-              <h3 className="text-sm font-bold text-slate-800 uppercase tracking-wider flex items-center space-x-2">
-                <span className="w-5 h-5 rounded-full bg-slate-900 text-white flex items-center justify-center text-xs">3</span>
-                <span>Preview Jurnal Penyesuaian Akuntansi Otomatis</span>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-sm font-bold text-slate-800 uppercase tracking-wider flex items-center gap-2">
+                <span className="w-5 h-5 rounded-full bg-slate-900 text-white flex items-center justify-center text-xs shrink-0">3</span>
+                <span>Preview Jurnal Penyesuaian Akuntansi</span>
               </h3>
-              <div className="flex items-center space-x-2">
-                <span className="px-2.5 py-1 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-800 flex items-center space-x-1">
-                  <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
+              <div className="flex items-center gap-2 shrink-0">
+                <span className="px-2.5 py-1 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-800 flex items-center gap-1">
+                  <ShieldCheck aria-hidden="true" className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
                   <span>Double-Entry Balanced (Seimbang)</span>
                 </span>
               </div>
@@ -1612,13 +1668,13 @@ export const StokOpnamePage: React.FC = () => {
                         <td className="px-4 py-2.5 font-medium text-slate-800">
                           {line.debit > 0 ? `(D) ${line.akun}` : `(K) ${line.akun}`}
                         </td>
-                        <td className="px-4 py-2.5 text-slate-500 font-mono text-[11px]">
+                        <td className="px-4 py-2.5 text-slate-500 font-mono tabular-nums text-[11px]">
                           {line.ref}
                         </td>
-                        <td className="px-4 py-2.5 text-right font-mono text-emerald-700 font-semibold">
+                        <td className="px-4 py-2.5 text-right font-mono tabular-nums text-emerald-700 font-semibold whitespace-nowrap">
                           {line.debit > 0 ? formatRupiah(line.debit) : '-'}
                         </td>
-                        <td className="px-4 py-2.5 text-right font-mono text-slate-700 font-semibold">
+                        <td className="px-4 py-2.5 text-right font-mono tabular-nums text-slate-700 font-semibold whitespace-nowrap">
                           {line.kredit > 0 ? formatRupiah(line.kredit) : '-'}
                         </td>
                       </tr>
@@ -1629,8 +1685,8 @@ export const StokOpnamePage: React.FC = () => {
                   <tfoot className="bg-slate-50 font-bold border-t border-slate-200 text-slate-800">
                     <tr>
                       <td colSpan={2} className="px-4 py-2.5 text-right">Total Jurnal:</td>
-                      <td className="px-4 py-2.5 text-right font-mono text-emerald-700">{formatRupiah(totalNilaiSusut)}</td>
-                      <td className="px-4 py-2.5 text-right font-mono text-slate-700">{formatRupiah(totalNilaiSusut)}</td>
+                      <td className="px-4 py-2.5 text-right font-mono tabular-nums text-emerald-700 whitespace-nowrap">{formatRupiah(totalNilaiSusut)}</td>
+                      <td className="px-4 py-2.5 text-right font-mono tabular-nums text-slate-700 whitespace-nowrap">{formatRupiah(totalNilaiSusut)}</td>
                     </tr>
                   </tfoot>
                 )}
@@ -1639,54 +1695,54 @@ export const StokOpnamePage: React.FC = () => {
 
             {/* Total Summary Bar */}
             <div className="bg-slate-900 text-white p-4 rounded-xl flex flex-col sm:flex-row items-center justify-between gap-4">
-              <div className="flex flex-wrap items-center gap-6">
-                <div>
+              <div className="flex flex-wrap items-center gap-6 min-w-0">
+                <div className="min-w-0">
                   <p className="text-xs text-slate-400">Total Susut / Pengurangan (-):</p>
-                  <p className="text-base font-bold text-rose-400">
+                  <p className="text-base font-bold text-rose-400 font-mono tabular-nums">
                     -{totalQtyPengurangan.toLocaleString('id-ID')} {currentSatuan}
                   </p>
                 </div>
                 {totalQtyPenambahan > 0 && (
-                  <div>
+                  <div className="min-w-0">
                     <p className="text-xs text-slate-400">Total Tambah / Koreksi (+):</p>
-                    <p className="text-base font-bold text-emerald-400">
+                    <p className="text-base font-bold text-emerald-400 font-mono tabular-nums">
                       +{totalQtyPenambahan.toLocaleString('id-ID')} {currentSatuan}
                     </p>
                   </div>
                 )}
-                <div>
+                <div className="min-w-0">
                   <p className="text-xs text-slate-400">Net Penyesuaian Fisik:</p>
-                  <p className={`text-base font-bold ${netPerubahanStok >= 0 ? 'text-emerald-400' : 'text-amber-400'}`}>
+                  <p className={`text-base font-bold font-mono tabular-nums ${netPerubahanStok >= 0 ? 'text-emerald-400' : 'text-amber-400'}`}>
                     {netPerubahanStok >= 0 ? `+${netPerubahanStok.toLocaleString('id-ID')}` : netPerubahanStok.toLocaleString('id-ID')} {currentSatuan}
-                    <span className="text-xs text-slate-400 font-normal ml-2">
+                    <span className="text-xs text-slate-400 font-sans font-normal ml-2 tabular-nums">
                       (Total Valuasi: {formatRupiah(totalNilaiSusut)})
                     </span>
                   </p>
                 </div>
               </div>
 
-              <div className="flex items-center space-x-3 w-full sm:w-auto">
+              <div className="flex items-center gap-3 w-full sm:w-auto shrink-0">
                 <button
                   type="button"
                   onClick={() => setActiveTab('LIST')}
-                  className="px-4 py-2.5 rounded-xl border border-slate-700 text-slate-300 text-xs font-semibold hover:bg-slate-800 transition-colors"
+                  className="px-4 py-2.5 rounded-xl border border-slate-700 text-slate-300 text-xs font-semibold hover:bg-slate-800 transition-colors cursor-pointer"
                 >
                   Batal
                 </button>
                 <button
                   type="submit"
-                  disabled={createOpnameMutation.isPending || !formBarangId}
-                  className="w-full sm:w-auto px-6 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-600 disabled:opacity-50 text-slate-900 text-xs font-bold shadow-md shadow-emerald-500/20 transition-all flex items-center justify-center space-x-2"
+                  disabled={createOpnameMutation.isPending || !formBarangId || isErrorStock || isLoadingStock}
+                  className="w-full sm:w-auto px-6 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-600 disabled:opacity-50 text-slate-900 text-xs font-bold shadow-sm transition-colors flex items-center justify-center gap-2 cursor-pointer"
                 >
                   {createOpnameMutation.isPending ? (
                     <>
-                      <RefreshCw className="w-4 h-4 animate-spin" />
-                      <span>Memproses Opname & Jurnal...</span>
+                      <RefreshCw aria-hidden="true" className="w-4 h-4 animate-spin" />
+                      <span>Memproses Opname &amp; Jurnal...</span>
                     </>
                   ) : (
                     <>
-                      <CheckCircle2 className="w-4 h-4" />
-                      <span>Simpan Stok Opname & Posting Jurnal</span>
+                      <CheckCircle2 aria-hidden="true" className="w-4 h-4" />
+                      <span>Simpan Stok Opname &amp; Posting Jurnal</span>
                     </>
                   )}
                 </button>
@@ -1699,12 +1755,17 @@ export const StokOpnamePage: React.FC = () => {
       {/* TAB 2: RIWAYAT STOK OPNAME */}
       {activeTab === 'LIST' && (
         <div className="space-y-4">
+          {isErrorHistory && (
+            <QueryErrorAlert title="Gagal memuat riwayat stok opname" error={errorHistory} onRetry={refetchHistory} />
+          )}
+
           {/* Filters Bar */}
           <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm flex flex-col md:flex-row items-stretch md:items-center justify-between gap-3">
             <div className="flex flex-wrap items-center gap-2">
               <button
+                type="button"
                 onClick={() => setFilterKomoditas('ALL')}
-                className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-colors ${
+                className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-colors cursor-pointer ${
                   filterKomoditas === 'ALL'
                     ? 'bg-slate-900 text-white'
                     : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
@@ -1713,8 +1774,9 @@ export const StokOpnamePage: React.FC = () => {
                 Semua Komoditas
               </button>
               <button
+                type="button"
                 onClick={() => setFilterKomoditas('TELUR')}
-                className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-colors ${
+                className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-colors cursor-pointer ${
                   filterKomoditas === 'TELUR'
                     ? 'bg-emerald-600 text-white'
                     : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
@@ -1723,8 +1785,9 @@ export const StokOpnamePage: React.FC = () => {
                 Telur
               </button>
               <button
+                type="button"
                 onClick={() => setFilterKomoditas('PAKAN')}
-                className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-colors ${
+                className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-colors cursor-pointer ${
                   filterKomoditas === 'PAKAN'
                     ? 'bg-amber-600 text-white'
                     : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
@@ -1733,8 +1796,9 @@ export const StokOpnamePage: React.FC = () => {
                 Pakan
               </button>
               <button
+                type="button"
                 onClick={() => setFilterKomoditas('OBAT')}
-                className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-colors ${
+                className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-colors cursor-pointer ${
                   filterKomoditas === 'OBAT'
                     ? 'bg-indigo-600 text-white'
                     : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
@@ -1743,8 +1807,9 @@ export const StokOpnamePage: React.FC = () => {
                 Obat
               </button>
               <button
+                type="button"
                 onClick={() => setFilterKomoditas('TRAY')}
-                className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-colors ${
+                className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-colors cursor-pointer ${
                   filterKomoditas === 'TRAY'
                     ? 'bg-teal-600 text-white'
                     : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
@@ -1755,10 +1820,11 @@ export const StokOpnamePage: React.FC = () => {
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
-              <div className="flex items-center space-x-1 bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-1.5">
-                <Calendar className="w-3.5 h-3.5 text-slate-400" />
+              <div className="flex items-center gap-1 bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-1.5">
+                <Calendar aria-hidden="true" className="w-3.5 h-3.5 text-slate-400 shrink-0" />
                 <input
                   type="date"
+                  aria-label="Dari tanggal"
                   value={filterStartDate}
                   onChange={(e) => setFilterStartDate(e.target.value)}
                   className="bg-transparent text-xs text-slate-700 font-medium focus:outline-none"
@@ -1767,6 +1833,7 @@ export const StokOpnamePage: React.FC = () => {
                 <span className="text-slate-400 text-xs">-</span>
                 <input
                   type="date"
+                  aria-label="Sampai tanggal"
                   value={filterEndDate}
                   onChange={(e) => setFilterEndDate(e.target.value)}
                   className="bg-transparent text-xs text-slate-700 font-medium focus:outline-none"
@@ -1775,7 +1842,7 @@ export const StokOpnamePage: React.FC = () => {
               </div>
 
               <div className="relative flex-1 md:w-56">
-                <Search className="w-4 h-4 absolute left-3 top-2.5 text-slate-400" />
+                <Search aria-hidden="true" className="w-4 h-4 absolute left-3 top-2.5 text-slate-400" />
                 <input
                   type="text"
                   placeholder="Cari No. Opname / Barang..."
@@ -1786,11 +1853,13 @@ export const StokOpnamePage: React.FC = () => {
               </div>
 
               <button
+                type="button"
+                aria-label="Segarkan data riwayat opname"
                 onClick={() => refetchHistory()}
-                className="p-2 rounded-xl border border-slate-200 text-slate-600 hover:bg-slate-50 transition-colors"
+                className="p-2 rounded-xl border border-slate-200 text-slate-600 hover:bg-slate-50 transition-colors cursor-pointer"
                 title="Segarkan data"
               >
-                <RefreshCw className="w-4 h-4" />
+                <RefreshCw aria-hidden="true" className="w-4 h-4" />
               </button>
             </div>
           </div>
@@ -1801,9 +1870,9 @@ export const StokOpnamePage: React.FC = () => {
               <table className="w-full text-xs text-left">
                 <thead className="bg-slate-50 text-slate-600 font-semibold border-b border-slate-200">
                   <tr>
-                    <th className="px-4 py-3.5">Tanggal & Waktu</th>
+                    <th className="px-4 py-3.5">Tanggal &amp; Waktu</th>
                     <th className="px-4 py-3.5">No. Opname</th>
-                    <th className="px-4 py-3.5">Barang & Komoditas</th>
+                    <th className="px-4 py-3.5">Barang &amp; Komoditas</th>
                     <th className="px-4 py-3.5 text-center">Stok Sistem vs Fisik</th>
                     <th className="px-4 py-3.5">Rincian Susut / Pemakaian</th>
                     <th className="px-4 py-3.5 text-right">Nilai Penyesuaian</th>
@@ -1815,15 +1884,21 @@ export const StokOpnamePage: React.FC = () => {
                 <tbody className="divide-y divide-slate-100">
                   {isLoadingHistory ? (
                     <tr>
-                      <td colSpan={9} className="px-4 py-12 text-center text-slate-400">
-                        <RefreshCw className="w-5 h-5 animate-spin mx-auto mb-2 text-slate-400" />
+                      <td colSpan={9} className="px-4 py-12 text-center text-slate-500">
+                        <RefreshCw aria-hidden="true" className="w-5 h-5 animate-spin mx-auto mb-2 text-slate-400" />
                         Mengambil riwayat stok opname...
+                      </td>
+                    </tr>
+                  ) : isErrorHistory ? (
+                    <tr>
+                      <td colSpan={9} className="px-4 py-12 text-center text-rose-700">
+                        Riwayat stok opname tidak dapat dimuat. Klik Muat Ulang pada pesan error di atas.
                       </td>
                     </tr>
                   ) : opnameHistoryList.length === 0 ? (
                     <tr>
-                      <td colSpan={9} className="px-4 py-12 text-center text-slate-400">
-                        <Boxes className="w-8 h-8 text-slate-300 mx-auto mb-2" />
+                      <td colSpan={9} className="px-4 py-12 text-center text-slate-500">
+                        <Boxes aria-hidden="true" className="w-8 h-8 text-slate-300 mx-auto mb-2" />
                         Belum ada catatan stok opname yang cocok dengan filter.
                       </td>
                     </tr>
@@ -1839,16 +1914,12 @@ export const StokOpnamePage: React.FC = () => {
                       return (
                         <tr key={item.id} className="hover:bg-slate-50/80 transition-colors">
                           <td className="px-4 py-3 text-slate-500 whitespace-nowrap">
-                            {new Date(item.tanggal).toLocaleDateString('id-ID', {
-                              day: '2-digit',
-                              month: 'short',
-                              year: 'numeric',
-                            })}
+                            {formatDateIndo(item.tanggal)}
                           </td>
-                          <td className="px-4 py-3 font-mono font-bold text-slate-800 whitespace-nowrap">
+                          <td className="px-4 py-3 font-mono tabular-nums font-bold text-slate-800 whitespace-nowrap">
                             {item.nomorOpname}
                           </td>
-                          <td className="px-4 py-3">
+                          <td className="px-4 py-3 min-w-0">
                             <div className="font-semibold text-slate-800">{item.barangName}</div>
                             <span
                               className={`inline-block px-2 py-0.5 rounded text-[10px] font-bold mt-0.5 ${
@@ -1864,7 +1935,7 @@ export const StokOpnamePage: React.FC = () => {
                               {item.jenisOpname}
                             </span>
                           </td>
-                          <td className="px-4 py-3 text-center whitespace-nowrap">
+                          <td className="px-4 py-3 text-center whitespace-nowrap tabular-nums">
                             <div className="text-slate-500">
                               Sistem: <span className="font-semibold text-slate-700">{Number(item.stokSistem).toFixed(1)}</span>
                             </div>
@@ -1879,7 +1950,7 @@ export const StokOpnamePage: React.FC = () => {
                           </td>
                           <td className="px-4 py-3">
                             {item.jenisOpname === 'TELUR' ? (
-                              <div className="flex flex-wrap gap-1 max-w-xs">
+                              <div className="flex flex-wrap gap-1 max-w-xs tabular-nums">
                                 {Number(item.selisihStok || 0) !== 0 && (
                                   <span
                                     className={`px-1.5 py-0.5 rounded border text-[10px] font-bold ${
@@ -1949,7 +2020,7 @@ export const StokOpnamePage: React.FC = () => {
                                 {totalSusut === 0 && <span className="text-slate-400">-</span>}
                               </div>
                             ) : item.jenisOpname === 'TRAY' ? (
-                              <div className="flex flex-wrap gap-1 max-w-xs">
+                              <div className="flex flex-wrap gap-1 max-w-xs tabular-nums">
                                 {Number(item.selisihStok || 0) !== 0 && (
                                   <span
                                     className={`px-1.5 py-0.5 rounded border text-[10px] font-bold ${
@@ -1975,7 +2046,7 @@ export const StokOpnamePage: React.FC = () => {
                                 {totalSusut === 0 && <span className="text-slate-400">-</span>}
                               </div>
                             ) : (
-                              <div className="flex flex-wrap gap-1 max-w-xs">
+                              <div className="flex flex-wrap gap-1 max-w-xs tabular-nums">
                                 {Number(item.selisihStok || 0) !== 0 && (
                                   <span
                                     className={`px-1.5 py-0.5 rounded border text-[10px] font-bold ${
@@ -2007,16 +2078,17 @@ export const StokOpnamePage: React.FC = () => {
                               </p>
                             )}
                           </td>
-                          <td className="px-4 py-3 text-right font-mono font-bold text-slate-800 whitespace-nowrap">
+                          <td className="px-4 py-3 text-right font-mono tabular-nums font-bold text-slate-800 whitespace-nowrap">
                             {formatRupiah(Number(item.totalNilai))}
                           </td>
                           <td className="px-4 py-3 text-center whitespace-nowrap">
                             {item.nomorJurnal ? (
                               <button
+                                type="button"
                                 onClick={() => setSelectedOpnameForJournal(item)}
-                                className="px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-700 hover:bg-emerald-100 border border-emerald-200 font-mono font-semibold text-[11px] inline-flex items-center space-x-1 transition-colors"
+                                className="px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-700 hover:bg-emerald-100 border border-emerald-200 font-mono tabular-nums font-semibold text-[11px] inline-flex items-center gap-1 transition-colors cursor-pointer"
                               >
-                                <Eye className="w-3.5 h-3.5 text-emerald-600" />
+                                <Eye aria-hidden="true" className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
                                 <span>{item.nomorJurnal}</span>
                               </button>
                             ) : (
@@ -2027,23 +2099,30 @@ export const StokOpnamePage: React.FC = () => {
                             {item.userName || 'Admin'}
                           </td>
                           <td className="px-4 py-3 text-center whitespace-nowrap">
-                            <div className="flex items-center justify-center space-x-1">
+                            <div className="flex items-center justify-center gap-1">
                               {canUpdate && (
                                 <button
+                                  type="button"
+                                  aria-label={`Edit stok opname ${item.nomorOpname}`}
                                   onClick={() => handleOpenEdit(item)}
                                   className="p-1.5 text-amber-600 hover:bg-amber-50 rounded-lg transition-colors cursor-pointer"
                                   title="Edit Stok Opname"
                                 >
-                                  <Edit2 className="w-3.5 h-3.5" />
+                                  <Edit2 aria-hidden="true" className="w-3.5 h-3.5" />
                                 </button>
                               )}
                               {canDelete && (
                                 <button
-                                  onClick={() => setDeleteOpname(item)}
+                                  type="button"
+                                  aria-label={`Hapus stok opname ${item.nomorOpname}`}
+                                  onClick={() => {
+                                    deleteOpnameMutation.reset();
+                                    setDeleteOpname(item);
+                                  }}
                                   className="p-1.5 text-red-600 hover:bg-red-50 rounded-lg transition-colors cursor-pointer"
                                   title="Hapus Stok Opname"
                                 >
-                                  <Trash2 className="w-3.5 h-3.5" />
+                                  <Trash2 aria-hidden="true" className="w-3.5 h-3.5" />
                                 </button>
                               )}
                               {!canUpdate && !canDelete && (
@@ -2064,14 +2143,22 @@ export const StokOpnamePage: React.FC = () => {
 
       {/* TAB 3: MONITORING SUSUT BULANAN & REKAP KERUSAKAN */}
       {activeTab === 'MONITORING' && (
-        <div className="space-y-5 animate-fadeIn">
+        <div className="space-y-5">
+          {isErrorMonitoring && (
+            <QueryErrorAlert
+              title="Gagal memuat rekap monitoring susut"
+              error={errorMonitoring}
+              onRetry={refetchMonitoring}
+            />
+          )}
+
           {/* Filter Bar Rekap Bulanan */}
           <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm space-y-4">
             <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-              <div>
+              <div className="min-w-0">
                 <h3 className="font-extrabold text-slate-800 text-base flex items-center gap-2">
-                  <BarChart3 className="w-5 h-5 text-emerald-600" />
-                  <span>Monitoring & Rekapitulasi Susut Fisik Gudang</span>
+                  <BarChart3 aria-hidden="true" className="w-5 h-5 text-emerald-600 shrink-0" />
+                  <span>Monitoring &amp; Rekapitulasi Susut Fisik Gudang</span>
                 </h3>
                 <p className="text-xs text-slate-500 mt-0.5">
                   Laporan akumulasi kerusakan bentes, ceplok, kotor, jumbo, pemakaian tray, dan beban penyesuaian opname.
@@ -2081,10 +2168,11 @@ export const StokOpnamePage: React.FC = () => {
               {/* Tombol Ekspor Excel */}
               <button
                 type="button"
+                disabled={isLoadingMonitoring || isErrorMonitoring || monitoringData.items.length === 0}
                 onClick={handleExportMonitoringExcel}
-                className="inline-flex items-center gap-2 px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold shadow-md shadow-emerald-200 transition-all cursor-pointer shrink-0"
+                className="inline-flex items-center gap-2 px-4 py-2 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white rounded-xl text-xs font-bold shadow-sm transition-colors cursor-pointer shrink-0"
               >
-                <Download className="w-4 h-4" />
+                <Download aria-hidden="true" className="w-4 h-4 shrink-0" />
                 <span>Ekspor Excel Laporan Susut</span>
               </button>
             </div>
@@ -2092,7 +2180,7 @@ export const StokOpnamePage: React.FC = () => {
             {/* Quick Date Presets */}
             <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-100">
               <span className="text-xs font-bold text-slate-500 flex items-center gap-1 mr-1">
-                <CalendarRange className="w-3.5 h-3.5 text-slate-400" /> Rentang Cepat:
+                <CalendarRange aria-hidden="true" className="w-3.5 h-3.5 text-slate-400" /> Rentang Cepat:
               </span>
               <button
                 type="button"
@@ -2138,7 +2226,7 @@ export const StokOpnamePage: React.FC = () => {
                   Tanggal Mulai
                 </label>
                 <div className="relative">
-                  <Calendar className="w-4 h-4 absolute left-3 top-3 text-slate-400 pointer-events-none" />
+                  <Calendar aria-hidden="true" className="w-4 h-4 absolute left-3 top-3 text-slate-400 pointer-events-none" />
                   <input
                     type="date"
                     value={monitoringStartDate}
@@ -2153,7 +2241,7 @@ export const StokOpnamePage: React.FC = () => {
                   Tanggal Akhir
                 </label>
                 <div className="relative">
-                  <Calendar className="w-4 h-4 absolute left-3 top-3 text-slate-400 pointer-events-none" />
+                  <Calendar aria-hidden="true" className="w-4 h-4 absolute left-3 top-3 text-slate-400 pointer-events-none" />
                   <input
                     type="date"
                     value={monitoringEndDate}
@@ -2168,7 +2256,7 @@ export const StokOpnamePage: React.FC = () => {
                   Cari Produk / Keterangan
                 </label>
                 <div className="relative">
-                  <Search className="w-4 h-4 absolute left-3 top-3 text-slate-400 pointer-events-none" />
+                  <Search aria-hidden="true" className="w-4 h-4 absolute left-3 top-3 text-slate-400 pointer-events-none" />
                   <input
                     type="text"
                     value={monitoringSearch}
@@ -2185,16 +2273,16 @@ export const StokOpnamePage: React.FC = () => {
               <span className="text-xs font-bold text-slate-500 mr-1">Komoditas:</span>
               {[
                 { id: 'ALL', label: 'Semua Komoditas' },
-                { id: 'TELUR', label: '🥚 Telur' },
-                { id: 'PAKAN', label: '🌾 Pakan' },
-                { id: 'OBAT', label: '💊 Obat' },
-                { id: 'TRAY', label: '🪵 Tray' },
+                { id: 'TELUR', label: 'Telur' },
+                { id: 'PAKAN', label: 'Pakan' },
+                { id: 'OBAT', label: 'Obat' },
+                { id: 'TRAY', label: 'Tray' },
               ].map((pill) => (
                 <button
                   key={pill.id}
                   type="button"
                   onClick={() => setMonitoringKomoditas(pill.id)}
-                  className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                  className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-colors cursor-pointer ${
                     monitoringKomoditas === pill.id
                       ? 'bg-slate-900 text-white shadow-sm'
                       : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
@@ -2208,95 +2296,95 @@ export const StokOpnamePage: React.FC = () => {
 
           {/* 7 KPI CARDS */}
           <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-7 gap-3">
-            <div className="bg-white p-4 rounded-2xl border border-rose-100 shadow-xs">
-              <div className="flex items-center justify-between text-rose-500 mb-1">
+            <div className="bg-white p-4 rounded-2xl border border-rose-100 shadow-xs min-w-0">
+              <div className="flex items-center justify-between text-rose-600 mb-1 gap-1">
                 <span className="text-[11px] font-bold uppercase">Bentes</span>
-                <span className="text-xs">🥚</span>
+                <Egg aria-hidden="true" className="w-3.5 h-3.5 shrink-0" />
               </div>
-              <p className="text-xl font-extrabold text-rose-900 font-mono">
-                {monitoringData.kpis.kpiBentes.toLocaleString('id-ID')}
+              <p className="text-xl font-extrabold text-rose-900 font-mono tabular-nums">
+                {isLoadingMonitoring ? '...' : isErrorMonitoring ? '-' : monitoringData.kpis.kpiBentes.toLocaleString('id-ID')}
               </p>
               <p className="text-[10px] text-slate-400 mt-0.5">Susut Butir / Kg</p>
             </div>
 
-            <div className="bg-white p-4 rounded-2xl border border-orange-100 shadow-xs">
-              <div className="flex items-center justify-between text-orange-500 mb-1">
+            <div className="bg-white p-4 rounded-2xl border border-orange-100 shadow-xs min-w-0">
+              <div className="flex items-center justify-between text-orange-600 mb-1 gap-1">
                 <span className="text-[11px] font-bold uppercase">Ceplok</span>
-                <span className="text-xs">🍳</span>
+                <AlertCircle aria-hidden="true" className="w-3.5 h-3.5 shrink-0" />
               </div>
-              <p className="text-xl font-extrabold text-orange-900 font-mono">
-                {monitoringData.kpis.kpiCeplok.toLocaleString('id-ID')}
+              <p className="text-xl font-extrabold text-orange-900 font-mono tabular-nums">
+                {isLoadingMonitoring ? '...' : isErrorMonitoring ? '-' : monitoringData.kpis.kpiCeplok.toLocaleString('id-ID')}
               </p>
               <p className="text-[10px] text-slate-400 mt-0.5">Susut Pecah</p>
             </div>
 
-            <div className="bg-white p-4 rounded-2xl border border-yellow-100 shadow-xs">
-              <div className="flex items-center justify-between text-yellow-600 mb-1">
+            <div className="bg-white p-4 rounded-2xl border border-yellow-100 shadow-xs min-w-0">
+              <div className="flex items-center justify-between text-yellow-700 mb-1 gap-1">
                 <span className="text-[11px] font-bold uppercase">Kotor</span>
-                <span className="text-xs">🧼</span>
+                <Boxes aria-hidden="true" className="w-3.5 h-3.5 shrink-0" />
               </div>
-              <p className="text-xl font-extrabold text-yellow-900 font-mono">
-                {monitoringData.kpis.kpiKotor.toLocaleString('id-ID')}
+              <p className="text-xl font-extrabold text-yellow-900 font-mono tabular-nums">
+                {isLoadingMonitoring ? '...' : isErrorMonitoring ? '-' : monitoringData.kpis.kpiKotor.toLocaleString('id-ID')}
               </p>
               <p className="text-[10px] text-slate-400 mt-0.5">Sortir Telur Kotor</p>
             </div>
 
-            <div className="bg-white p-4 rounded-2xl border border-purple-100 shadow-xs">
-              <div className="flex items-center justify-between text-purple-500 mb-1">
+            <div className="bg-white p-4 rounded-2xl border border-purple-100 shadow-xs min-w-0">
+              <div className="flex items-center justify-between text-purple-600 mb-1 gap-1">
                 <span className="text-[11px] font-bold uppercase">Prok / Jumbo</span>
-                <span className="text-xs">📦</span>
+                <Boxes aria-hidden="true" className="w-3.5 h-3.5 shrink-0" />
               </div>
-              <p className="text-xl font-extrabold text-purple-900 font-mono">
-                {monitoringData.kpis.kpiProkJumbo.toLocaleString('id-ID')}
+              <p className="text-xl font-extrabold text-purple-900 font-mono tabular-nums">
+                {isLoadingMonitoring ? '...' : isErrorMonitoring ? '-' : monitoringData.kpis.kpiProkJumbo.toLocaleString('id-ID')}
               </p>
               <p className="text-[10px] text-slate-400 mt-0.5">Ukuran Khusus</p>
             </div>
 
-            <div className="bg-white p-4 rounded-2xl border border-teal-100 shadow-xs">
-              <div className="flex items-center justify-between text-teal-600 mb-1">
+            <div className="bg-white p-4 rounded-2xl border border-teal-100 shadow-xs min-w-0">
+              <div className="flex items-center justify-between text-teal-600 mb-1 gap-1">
                 <span className="text-[11px] font-bold uppercase">Tray Rusak</span>
-                <span className="text-xs">🪵</span>
+                <Layers aria-hidden="true" className="w-3.5 h-3.5 shrink-0" />
               </div>
-              <p className="text-xl font-extrabold text-teal-900 font-mono">
-                {monitoringData.kpis.kpiTray.toLocaleString('id-ID')}
+              <p className="text-xl font-extrabold text-teal-900 font-mono tabular-nums">
+                {isLoadingMonitoring ? '...' : isErrorMonitoring ? '-' : monitoringData.kpis.kpiTray.toLocaleString('id-ID')}
               </p>
               <p className="text-[10px] text-slate-400 mt-0.5">Pemakaian / Afkir</p>
             </div>
 
-            <div className="bg-white p-4 rounded-2xl border border-blue-100 shadow-xs">
-              <div className="flex items-center justify-between text-blue-500 mb-1">
+            <div className="bg-white p-4 rounded-2xl border border-blue-100 shadow-xs min-w-0">
+              <div className="flex items-center justify-between text-blue-600 mb-1 gap-1">
                 <span className="text-[11px] font-bold uppercase">Pakan / Obat</span>
-                <span className="text-xs">🌾</span>
+                <Wheat aria-hidden="true" className="w-3.5 h-3.5 shrink-0" />
               </div>
-              <p className="text-xl font-extrabold text-blue-900 font-mono">
-                {monitoringData.kpis.kpiBarangPakai.toLocaleString('id-ID')}
+              <p className="text-xl font-extrabold text-blue-900 font-mono tabular-nums">
+                {isLoadingMonitoring ? '...' : isErrorMonitoring ? '-' : monitoringData.kpis.kpiBarangPakai.toLocaleString('id-ID')}
               </p>
               <p className="text-[10px] text-slate-400 mt-0.5">Barang Pakai</p>
             </div>
 
-            <div className="bg-gradient-to-br from-rose-50 to-orange-50 p-4 rounded-2xl border border-rose-200 shadow-xs col-span-2 sm:col-span-3 lg:col-span-1">
-              <div className="flex items-center justify-between text-rose-700 mb-1">
+            <div className="bg-rose-50 p-4 rounded-2xl border border-rose-200 shadow-xs col-span-2 sm:col-span-3 lg:col-span-1 min-w-0">
+              <div className="flex items-center justify-between text-rose-700 mb-1 gap-1">
                 <span className="text-[11px] font-bold uppercase">Total Beban Susut</span>
-                <span className="text-xs">💰</span>
+                <BarChart3 aria-hidden="true" className="w-3.5 h-3.5 shrink-0" />
               </div>
-              <p className="text-base font-extrabold text-rose-900 font-mono leading-tight">
-                {formatRupiah(monitoringData.kpis.kpiTotalNilai)}
+              <p className="text-base font-extrabold text-rose-900 font-mono tabular-nums leading-tight">
+                {isLoadingMonitoring ? '...' : isErrorMonitoring ? '-' : formatRupiah(monitoringData.kpis.kpiTotalNilai)}
               </p>
-              <p className="text-[10px] text-rose-600 mt-0.5">Nilai Kerugian Nominal</p>
+              <p className="text-[10px] text-rose-700 mt-0.5">Nilai Kerugian Nominal</p>
             </div>
           </div>
 
           {/* TABEL REKAP AGREGASI PER BARANG */}
           <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
-            <div className="p-4 border-b border-slate-100 flex items-center justify-between bg-slate-50">
-              <div className="flex items-center space-x-2">
-                <ClipboardCheck className="w-4 h-4 text-emerald-600" />
-                <span className="font-bold text-slate-800 text-sm">
-                  Daftar Rekap Kerusakan & Susut per Barang ({monitoringData.items.length} Produk)
+            <div className="p-4 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2 bg-slate-50">
+              <div className="flex items-center gap-2 min-w-0">
+                <ClipboardCheck aria-hidden="true" className="w-4 h-4 text-emerald-600 shrink-0" />
+                <span className="font-bold text-slate-800 text-sm tabular-nums">
+                  Daftar Rekap Kerusakan &amp; Susut per Barang ({isErrorMonitoring ? '-' : monitoringData.items.length} Produk)
                 </span>
               </div>
-              <span className="text-xs text-slate-500">
-                Total {monitoringData.rawCount} Transaksi Opname Tercatat
+              <span className="text-xs text-slate-500 tabular-nums">
+                Total {isErrorMonitoring ? '-' : monitoringData.rawCount} Transaksi Opname Tercatat
               </span>
             </div>
 
@@ -2322,15 +2410,21 @@ export const StokOpnamePage: React.FC = () => {
                 <tbody className="divide-y divide-slate-100">
                   {isLoadingMonitoring ? (
                     <tr>
-                      <td colSpan={13} className="px-4 py-12 text-center text-slate-400">
-                        <RefreshCw className="w-6 h-6 mx-auto animate-spin text-emerald-500 mb-2" />
+                      <td colSpan={13} className="px-4 py-12 text-center text-slate-500">
+                        <RefreshCw aria-hidden="true" className="w-6 h-6 mx-auto animate-spin text-emerald-500 mb-2" />
                         <p>Memuat rekapitulasi data susut fisik gudang...</p>
+                      </td>
+                    </tr>
+                  ) : isErrorMonitoring ? (
+                    <tr>
+                      <td colSpan={13} className="px-4 py-12 text-center text-rose-700">
+                        Rekap monitoring susut tidak dapat dimuat. Klik Muat Ulang pada pesan error di atas.
                       </td>
                     </tr>
                   ) : monitoringData.items.length === 0 ? (
                     <tr>
-                      <td colSpan={13} className="px-4 py-12 text-center text-slate-400">
-                        <BarChart3 className="w-8 h-8 mx-auto text-slate-300 mb-2" />
+                      <td colSpan={13} className="px-4 py-12 text-center text-slate-500">
+                        <BarChart3 aria-hidden="true" className="w-8 h-8 mx-auto text-slate-300 mb-2" />
                         <p className="font-medium text-slate-600">Tidak ada data susut opname pada rentang tanggal ini.</p>
                         <p className="text-[11px] text-slate-400 mt-1">Ubah filter tanggal atau komoditas di atas.</p>
                       </td>
@@ -2338,7 +2432,7 @@ export const StokOpnamePage: React.FC = () => {
                   ) : (
                     monitoringData.items.map((row, idx) => (
                       <tr key={row.barangId} className="hover:bg-slate-50/80 transition-colors">
-                        <td className="px-3 py-3 text-center text-slate-400 font-mono">{idx + 1}</td>
+                        <td className="px-3 py-3 text-center text-slate-400 font-mono tabular-nums">{idx + 1}</td>
                         <td className="px-4 py-3 font-bold text-slate-800">
                           {row.barangName}
                         </td>
@@ -2360,27 +2454,27 @@ export const StokOpnamePage: React.FC = () => {
                         <td className="px-3 py-3 text-center text-slate-500 font-mono">
                           {row.satuan}
                         </td>
-                        <td className="px-3 py-3 text-right font-mono text-rose-700 font-semibold">
+                        <td className="px-3 py-3 text-right font-mono tabular-nums text-rose-700 font-semibold">
                           {row.totalBentes !== 0 ? row.totalBentes.toLocaleString('id-ID') : '-'}
                         </td>
-                        <td className="px-3 py-3 text-right font-mono text-orange-700 font-semibold">
+                        <td className="px-3 py-3 text-right font-mono tabular-nums text-orange-700 font-semibold">
                           {row.totalCeplok !== 0 ? row.totalCeplok.toLocaleString('id-ID') : '-'}
                         </td>
-                        <td className="px-3 py-3 text-right font-mono text-amber-700 font-semibold">
+                        <td className="px-3 py-3 text-right font-mono tabular-nums text-amber-700 font-semibold">
                           {row.totalProk !== 0 ? row.totalProk.toLocaleString('id-ID') : '-'}
                         </td>
-                        <td className="px-3 py-3 text-right font-mono text-yellow-800 font-semibold">
+                        <td className="px-3 py-3 text-right font-mono tabular-nums text-yellow-800 font-semibold">
                           {row.totalKotor !== 0 ? row.totalKotor.toLocaleString('id-ID') : '-'}
                         </td>
-                        <td className="px-3 py-3 text-right font-mono text-purple-700 font-semibold">
+                        <td className="px-3 py-3 text-right font-mono tabular-nums text-purple-700 font-semibold">
                           {row.totalJumbo !== 0 ? row.totalJumbo.toLocaleString('id-ID') : '-'}
                         </td>
-                        <td className="px-3 py-3 text-right font-mono text-teal-700 font-semibold">
+                        <td className="px-3 py-3 text-right font-mono tabular-nums text-teal-700 font-semibold">
                           {(row.totalPemakaianTray || row.totalBarangPakai) !== 0
                             ? (row.totalPemakaianTray || row.totalBarangPakai).toLocaleString('id-ID')
                             : '-'}
                         </td>
-                        <td className="px-3 py-3 text-right font-mono text-slate-700">
+                        <td className="px-3 py-3 text-right font-mono tabular-nums text-slate-700">
                           {row.totalSelisihStok !== 0 ? (
                             <span className={row.totalSelisihStok > 0 ? 'text-emerald-700 font-bold' : 'text-rose-700 font-bold'}>
                               {row.totalSelisihStok > 0 ? `+${row.totalSelisihStok}` : row.totalSelisihStok}
@@ -2389,10 +2483,10 @@ export const StokOpnamePage: React.FC = () => {
                             '-'
                           )}
                         </td>
-                        <td className="px-4 py-3 text-right font-mono font-bold text-rose-800 whitespace-nowrap">
+                        <td className="px-4 py-3 text-right font-mono tabular-nums font-bold text-rose-800 whitespace-nowrap">
                           {formatRupiah(row.totalNilaiRp)}
                         </td>
-                        <td className="px-3 py-3 text-center text-slate-500 font-mono">
+                        <td className="px-3 py-3 text-center text-slate-500 font-mono tabular-nums">
                           <span className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 font-semibold text-[10px]">
                             {row.opnameCount}×
                           </span>
@@ -2401,31 +2495,31 @@ export const StokOpnamePage: React.FC = () => {
                     ))
                   )}
                 </tbody>
-                {monitoringData.items.length > 0 && (
+                {!isErrorMonitoring && monitoringData.items.length > 0 && (
                   <tfoot className="bg-slate-50 font-bold text-slate-800 border-t-2 border-slate-300">
                     <tr>
                       <td colSpan={4} className="px-4 py-3 text-right uppercase text-xs tracking-wider">
                         Grand Total:
                       </td>
-                      <td className="px-3 py-3 text-right font-mono text-rose-700">
+                      <td className="px-3 py-3 text-right font-mono tabular-nums text-rose-700">
                         {monitoringData.kpis.kpiBentes.toLocaleString('id-ID')}
                       </td>
-                      <td className="px-3 py-3 text-right font-mono text-orange-700">
+                      <td className="px-3 py-3 text-right font-mono tabular-nums text-orange-700">
                         {monitoringData.kpis.kpiCeplok.toLocaleString('id-ID')}
                       </td>
-                      <td className="px-3 py-3 text-right font-mono text-amber-700">-</td>
-                      <td className="px-3 py-3 text-right font-mono text-yellow-800">
+                      <td className="px-3 py-3 text-right font-mono tabular-nums text-amber-700">-</td>
+                      <td className="px-3 py-3 text-right font-mono tabular-nums text-yellow-800">
                         {monitoringData.kpis.kpiKotor.toLocaleString('id-ID')}
                       </td>
-                      <td className="px-3 py-3 text-right font-mono text-purple-700">-</td>
-                      <td className="px-3 py-3 text-right font-mono text-teal-700">
+                      <td className="px-3 py-3 text-right font-mono tabular-nums text-purple-700">-</td>
+                      <td className="px-3 py-3 text-right font-mono tabular-nums text-teal-700">
                         {(monitoringData.kpis.kpiTray + monitoringData.kpis.kpiBarangPakai).toLocaleString('id-ID')}
                       </td>
-                      <td className="px-3 py-3 text-right font-mono text-slate-700">-</td>
-                      <td className="px-4 py-3 text-right font-mono text-rose-800 text-sm whitespace-nowrap">
+                      <td className="px-3 py-3 text-right font-mono tabular-nums text-slate-700">-</td>
+                      <td className="px-4 py-3 text-right font-mono tabular-nums text-rose-800 text-sm whitespace-nowrap">
                         {formatRupiah(monitoringData.kpis.kpiTotalNilai)}
                       </td>
-                      <td className="px-3 py-3 text-center font-mono text-slate-600">
+                      <td className="px-3 py-3 text-center font-mono tabular-nums text-slate-600">
                         {monitoringData.rawCount} opname
                       </td>
                     </tr>
@@ -2439,45 +2533,47 @@ export const StokOpnamePage: React.FC = () => {
 
       {/* MODAL: DETAIL JURNAL PENYESUAIAN */}
       {selectedOpnameForJournal && (
-        <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-xl w-full shadow-2xl border border-slate-200 overflow-hidden animate-scaleIn">
-            <div className="p-5 border-b border-slate-100 flex items-center justify-between bg-slate-50">
-              <div className="flex items-center space-x-2.5">
-                <div className="w-8 h-8 rounded-lg bg-emerald-100 text-emerald-700 flex items-center justify-center">
-                  <ShieldCheck className="w-5 h-5" />
+        <div className="fixed inset-0 bg-slate-900/50 z-50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl max-w-xl w-full shadow-2xl border border-slate-200 overflow-hidden">
+            <div className="p-5 border-b border-slate-100 flex items-center justify-between gap-3 bg-slate-50">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="w-8 h-8 rounded-lg bg-emerald-100 text-emerald-700 flex items-center justify-center shrink-0">
+                  <ShieldCheck aria-hidden="true" className="w-5 h-5" />
                 </div>
-                <div>
+                <div className="min-w-0">
                   <h3 className="font-bold text-slate-800 text-sm">
                     Detail Jurnal Penyesuaian Akuntansi
                   </h3>
-                  <p className="text-[11px] text-slate-500 font-mono">
+                  <p className="text-[11px] text-slate-500 font-mono tabular-nums">
                     {selectedOpnameForJournal.nomorJurnal} • Opname: {selectedOpnameForJournal.nomorOpname}
                   </p>
                 </div>
               </div>
               <button
+                type="button"
+                aria-label="Tutup modal detail jurnal"
                 onClick={() => setSelectedOpnameForJournal(null)}
-                className="text-slate-400 hover:text-slate-600 p-1 rounded-lg hover:bg-slate-200/50"
+                className="text-slate-400 hover:text-slate-600 p-1.5 rounded-lg hover:bg-slate-200/50 shrink-0 cursor-pointer"
               >
-                <X className="w-5 h-5" />
+                <X aria-hidden="true" className="w-5 h-5" />
               </button>
             </div>
 
             <div className="p-6 space-y-4">
               <div className="grid grid-cols-2 gap-4 p-3 bg-slate-50 rounded-xl text-xs">
-                <div>
+                <div className="min-w-0">
                   <span className="text-slate-400">Barang:</span>
-                  <p className="font-bold text-slate-800">{selectedOpnameForJournal.barangName}</p>
+                  <p className="font-bold text-slate-800 break-words">{selectedOpnameForJournal.barangName}</p>
                 </div>
-                <div>
+                <div className="min-w-0">
                   <span className="text-slate-400">Total Nilai Susut / Valuasi:</span>
-                  <p className="font-bold text-emerald-700 font-mono">
+                  <p className="font-bold text-emerald-700 font-mono tabular-nums">
                     {formatRupiah(Number(selectedOpnameForJournal.totalNilai))}
                   </p>
                 </div>
               </div>
 
-              <div className="border border-slate-200 rounded-xl overflow-hidden">
+              <div className="border border-slate-200 rounded-xl overflow-x-auto">
                 <table className="w-full text-xs text-left">
                   <thead className="bg-slate-100 text-slate-600 font-semibold border-b border-slate-200">
                     <tr>
@@ -2494,10 +2590,10 @@ export const StokOpnamePage: React.FC = () => {
                           <td className="px-4 py-2.5 font-medium text-slate-800">
                             {jd.debit > 0 ? `(D) ${jd.kategoriName}` : `(K) ${jd.kategoriName}`}
                           </td>
-                          <td className="px-4 py-2.5 text-right font-mono text-emerald-700 font-semibold">
+                          <td className="px-4 py-2.5 text-right font-mono tabular-nums text-emerald-700 font-semibold whitespace-nowrap">
                             {Number(jd.debit) > 0 ? formatRupiah(Number(jd.debit)) : '-'}
                           </td>
-                          <td className="px-4 py-2.5 text-right font-mono text-slate-700 font-semibold">
+                          <td className="px-4 py-2.5 text-right font-mono tabular-nums text-slate-700 font-semibold whitespace-nowrap">
                             {Number(jd.kredit) > 0 ? formatRupiah(Number(jd.kredit)) : '-'}
                           </td>
                         </tr>
@@ -2515,7 +2611,7 @@ export const StokOpnamePage: React.FC = () => {
                       <tfoot className="bg-slate-50 font-bold border-t border-slate-200 text-slate-800">
                         <tr>
                           <td className="px-4 py-2.5">Total Saldo:</td>
-                          <td className="px-4 py-2.5 text-right font-mono text-emerald-700">
+                          <td className="px-4 py-2.5 text-right font-mono tabular-nums text-emerald-700 whitespace-nowrap">
                             {formatRupiah(
                               selectedOpnameForJournal.jurnalDetails.reduce(
                                 (acc, curr) => acc + Number(curr.debit),
@@ -2523,7 +2619,7 @@ export const StokOpnamePage: React.FC = () => {
                               )
                             )}
                           </td>
-                          <td className="px-4 py-2.5 text-right font-mono text-slate-700">
+                          <td className="px-4 py-2.5 text-right font-mono tabular-nums text-slate-700 whitespace-nowrap">
                             {formatRupiah(
                               selectedOpnameForJournal.jurnalDetails.reduce(
                                 (acc, curr) => acc + Number(curr.kredit),
@@ -2540,8 +2636,9 @@ export const StokOpnamePage: React.FC = () => {
 
             <div className="p-4 bg-slate-50 border-t border-slate-100 flex justify-end">
               <button
+                type="button"
                 onClick={() => setSelectedOpnameForJournal(null)}
-                className="px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800"
+                className="px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800 cursor-pointer"
               >
                 Tutup
               </button>
@@ -2552,31 +2649,37 @@ export const StokOpnamePage: React.FC = () => {
 
       {/* MODAL EDIT STOK OPNAME */}
       {editOpname && (
-        <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-lg w-full shadow-2xl border border-slate-200 overflow-hidden animate-scaleIn">
-            <div className="p-5 border-b border-slate-100 flex items-center justify-between bg-slate-50">
-              <div className="flex items-center space-x-2.5">
-                <div className="w-8 h-8 rounded-lg bg-amber-100 text-amber-700 flex items-center justify-center">
-                  <Edit2 className="w-4 h-4" />
+        <div className="fixed inset-0 bg-slate-900/50 z-50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl max-w-lg w-full shadow-2xl border border-slate-200 overflow-hidden">
+            <div className="p-5 border-b border-slate-100 flex items-center justify-between gap-3 bg-slate-50">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="w-8 h-8 rounded-lg bg-amber-100 text-amber-700 flex items-center justify-center shrink-0">
+                  <Edit2 aria-hidden="true" className="w-4 h-4" />
                 </div>
-                <div>
+                <div className="min-w-0">
                   <h3 className="font-bold text-slate-800 text-sm">
                     Edit Catatan Stok Opname
                   </h3>
-                  <p className="text-[11px] text-slate-500 font-mono">
+                  <p className="text-[11px] text-slate-500 font-mono tabular-nums truncate">
                     {editOpname.nomorOpname} • {editOpname.barangName}
                   </p>
                 </div>
               </div>
               <button
+                type="button"
+                aria-label="Tutup modal edit opname"
                 onClick={() => setEditOpname(null)}
-                className="text-slate-400 hover:text-slate-600 p-1 rounded-lg hover:bg-slate-200/50"
+                className="text-slate-400 hover:text-slate-600 p-1.5 rounded-lg hover:bg-slate-200/50 shrink-0 cursor-pointer"
               >
-                <X className="w-5 h-5" />
+                <X aria-hidden="true" className="w-5 h-5" />
               </button>
             </div>
 
             <form onSubmit={handleSubmitEditOpname} className="p-6 space-y-4">
+              {updateOpnameMutation.isError && (
+                <QueryErrorAlert title="Gagal mengubah stok opname" error={updateOpnameMutation.error} />
+              )}
+
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="block text-[11px] font-bold text-slate-600 uppercase mb-1">
@@ -2601,14 +2704,14 @@ export const StokOpnamePage: React.FC = () => {
                     value={editCustomHpp}
                     onChange={(e) => setEditCustomHpp(e.target.value)}
                     placeholder="Masukkan HPP modal..."
-                    className="w-full px-3 py-2 border border-slate-200 rounded-xl text-xs font-mono font-bold bg-white focus:ring-2 focus:ring-amber-500"
+                    className="w-full px-3 py-2 border border-slate-200 rounded-xl text-xs font-mono tabular-nums font-bold bg-white focus:ring-2 focus:ring-amber-500"
                   />
                 </div>
               </div>
 
               {/* Input Angka Susut / Selisih Sesuai Komoditas */}
               <div className="p-3 bg-slate-50 rounded-xl border border-slate-200 space-y-3">
-                <p className="text-xs font-bold text-slate-700">Rincian Fisik & Susut ({editOpname.satuan})</p>
+                <p className="text-xs font-bold text-slate-700">Rincian Fisik &amp; Susut ({editOpname.satuan})</p>
                 {editOpname.jenisOpname === 'TELUR' ? (
                   <div className="grid grid-cols-3 gap-2">
                     <div>
@@ -2619,7 +2722,7 @@ export const StokOpnamePage: React.FC = () => {
                         value={editSelisihStok}
                         onChange={(e) => setEditSelisihStok(e.target.value)}
                         placeholder="0"
-                        className="w-full px-2 py-1.5 border border-slate-200 rounded-lg text-xs font-mono font-bold"
+                        className="w-full px-2 py-1.5 border border-slate-200 rounded-lg text-xs font-mono tabular-nums font-bold bg-white"
                       />
                     </div>
                     <div>
@@ -2630,7 +2733,7 @@ export const StokOpnamePage: React.FC = () => {
                         value={editBentes}
                         onChange={(e) => setEditBentes(e.target.value)}
                         placeholder="0"
-                        className="w-full px-2 py-1.5 border border-rose-200 rounded-lg text-xs font-mono font-bold"
+                        className="w-full px-2 py-1.5 border border-rose-200 rounded-lg text-xs font-mono tabular-nums font-bold bg-white"
                       />
                     </div>
                     <div>
@@ -2641,7 +2744,7 @@ export const StokOpnamePage: React.FC = () => {
                         value={editCeplok}
                         onChange={(e) => setEditCeplok(e.target.value)}
                         placeholder="0"
-                        className="w-full px-2 py-1.5 border border-orange-200 rounded-lg text-xs font-mono font-bold"
+                        className="w-full px-2 py-1.5 border border-orange-200 rounded-lg text-xs font-mono tabular-nums font-bold bg-white"
                       />
                     </div>
                     <div>
@@ -2652,7 +2755,7 @@ export const StokOpnamePage: React.FC = () => {
                         value={editProk}
                         onChange={(e) => setEditProk(e.target.value)}
                         placeholder="0"
-                        className="w-full px-2 py-1.5 border border-amber-200 rounded-lg text-xs font-mono font-bold"
+                        className="w-full px-2 py-1.5 border border-amber-200 rounded-lg text-xs font-mono tabular-nums font-bold bg-white"
                       />
                     </div>
                     <div>
@@ -2663,7 +2766,7 @@ export const StokOpnamePage: React.FC = () => {
                         value={editKotor}
                         onChange={(e) => setEditKotor(e.target.value)}
                         placeholder="0"
-                        className="w-full px-2 py-1.5 border border-yellow-200 rounded-lg text-xs font-mono font-bold"
+                        className="w-full px-2 py-1.5 border border-yellow-200 rounded-lg text-xs font-mono tabular-nums font-bold bg-white"
                       />
                     </div>
                     <div>
@@ -2674,7 +2777,7 @@ export const StokOpnamePage: React.FC = () => {
                         value={editJumbo}
                         onChange={(e) => setEditJumbo(e.target.value)}
                         placeholder="0"
-                        className="w-full px-2 py-1.5 border border-purple-200 rounded-lg text-xs font-mono font-bold"
+                        className="w-full px-2 py-1.5 border border-purple-200 rounded-lg text-xs font-mono tabular-nums font-bold bg-white"
                       />
                     </div>
                   </div>
@@ -2688,7 +2791,7 @@ export const StokOpnamePage: React.FC = () => {
                         value={editSelisihStok}
                         onChange={(e) => setEditSelisihStok(e.target.value)}
                         placeholder="0"
-                        className="w-full px-2 py-1.5 border border-slate-200 rounded-lg text-xs font-mono font-bold"
+                        className="w-full px-2 py-1.5 border border-slate-200 rounded-lg text-xs font-mono tabular-nums font-bold bg-white"
                       />
                     </div>
                     <div>
@@ -2699,7 +2802,7 @@ export const StokOpnamePage: React.FC = () => {
                         value={editPemakaianTray}
                         onChange={(e) => setEditPemakaianTray(e.target.value)}
                         placeholder="0"
-                        className="w-full px-2 py-1.5 border border-teal-200 rounded-lg text-xs font-mono font-bold"
+                        className="w-full px-2 py-1.5 border border-teal-200 rounded-lg text-xs font-mono tabular-nums font-bold bg-white"
                       />
                     </div>
                   </div>
@@ -2713,7 +2816,7 @@ export const StokOpnamePage: React.FC = () => {
                         value={editSelisihStok}
                         onChange={(e) => setEditSelisihStok(e.target.value)}
                         placeholder="0"
-                        className="w-full px-2 py-1.5 border border-slate-200 rounded-lg text-xs font-mono font-bold"
+                        className="w-full px-2 py-1.5 border border-slate-200 rounded-lg text-xs font-mono tabular-nums font-bold bg-white"
                       />
                     </div>
                     <div>
@@ -2724,7 +2827,7 @@ export const StokOpnamePage: React.FC = () => {
                         value={editBarangPakai}
                         onChange={(e) => setEditBarangPakai(e.target.value)}
                         placeholder="0"
-                        className="w-full px-2 py-1.5 border border-blue-200 rounded-lg text-xs font-mono font-bold"
+                        className="w-full px-2 py-1.5 border border-blue-200 rounded-lg text-xs font-mono tabular-nums font-bold bg-white"
                       />
                     </div>
                   </div>
@@ -2744,7 +2847,7 @@ export const StokOpnamePage: React.FC = () => {
                 />
               </div>
 
-              <div className="pt-2 flex items-center justify-end space-x-2">
+              <div className="pt-2 flex items-center justify-end gap-2">
                 <button
                   type="button"
                   onClick={() => setEditOpname(null)}
@@ -2755,7 +2858,7 @@ export const StokOpnamePage: React.FC = () => {
                 <button
                   type="submit"
                   disabled={updateOpnameMutation.isPending}
-                  className="px-4 py-2 bg-amber-600 hover:bg-amber-700 text-white rounded-xl text-xs font-bold shadow-md shadow-amber-200 transition-all cursor-pointer"
+                  className="px-4 py-2 bg-amber-600 hover:bg-amber-700 disabled:opacity-50 text-white rounded-xl text-xs font-bold shadow-sm transition-colors cursor-pointer"
                 >
                   {updateOpnameMutation.isPending ? 'Menyimpan...' : 'Simpan Perubahan'}
                 </button>
@@ -2767,23 +2870,27 @@ export const StokOpnamePage: React.FC = () => {
 
       {/* MODAL DELETE CONFIRMATION */}
       {deleteOpname && (
-        <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-md w-full shadow-2xl border border-slate-200 p-6 space-y-4 animate-scaleIn">
-            <div className="flex items-center space-x-3 text-rose-600">
-              <div className="w-10 h-10 rounded-xl bg-rose-50 flex items-center justify-center">
-                <AlertCircle className="w-5 h-5" />
+        <div className="fixed inset-0 bg-slate-900/50 z-50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl max-w-md w-full shadow-2xl border border-slate-200 p-6 space-y-4">
+            <div className="flex items-center gap-3 text-rose-600">
+              <div className="w-10 h-10 rounded-xl bg-rose-50 flex items-center justify-center shrink-0">
+                <AlertCircle aria-hidden="true" className="w-5 h-5" />
               </div>
-              <div>
+              <div className="min-w-0">
                 <h3 className="text-base font-bold text-slate-900">Batalkan / Hapus Stok Opname?</h3>
                 <p className="text-xs text-slate-500">Tindakan ini akan mengembalikan persediaan</p>
               </div>
             </div>
 
+            {deleteOpnameMutation.isError && (
+              <QueryErrorAlert title="Gagal menghapus stok opname" error={deleteOpnameMutation.error} />
+            )}
+
             <p className="text-xs text-slate-600 leading-relaxed">
-              Anda akan membatalkan opname nomor <strong className="font-mono text-slate-800">{deleteOpname.nomorOpname}</strong> untuk produk <strong className="text-slate-800">{deleteOpname.barangName}</strong> senilai <strong className="text-rose-700">{formatRupiah(Number(deleteOpname.totalNilai))}</strong>. Jurnal penyesuaian otomatis dan stok fisik akan dipulihkan kembali.
+              Anda akan membatalkan opname nomor <strong className="font-mono tabular-nums text-slate-800">{deleteOpname.nomorOpname}</strong> untuk produk <strong className="text-slate-800">{deleteOpname.barangName}</strong> senilai <strong className="font-mono tabular-nums text-rose-700">{formatRupiah(Number(deleteOpname.totalNilai))}</strong>. Jurnal penyesuaian dan stok fisik akan dipulihkan kembali.
             </p>
 
-            <div className="flex items-center justify-end space-x-2 pt-2">
+            <div className="flex items-center justify-end gap-2 pt-2">
               <button
                 type="button"
                 onClick={() => setDeleteOpname(null)}
@@ -2795,7 +2902,7 @@ export const StokOpnamePage: React.FC = () => {
                 type="button"
                 disabled={deleteOpnameMutation.isPending}
                 onClick={() => deleteOpnameMutation.mutate(deleteOpname.id)}
-                className="px-4 py-2 bg-rose-600 hover:bg-rose-700 text-white rounded-xl text-xs font-bold shadow-md shadow-rose-200 transition-all cursor-pointer"
+                className="px-4 py-2 bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white rounded-xl text-xs font-bold shadow-sm transition-colors cursor-pointer"
               >
                 {deleteOpnameMutation.isPending ? 'Menghapus...' : 'Ya, Hapus Catatan Opname'}
               </button>

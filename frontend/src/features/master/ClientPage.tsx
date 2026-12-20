@@ -2,8 +2,9 @@ import React, { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { apiClient } from '../../lib/api-client';
 import { ExportButtonGroup } from '../../components/ExportButtonGroup';
-import { exportToExcel } from '../../lib/export-utils';
+import { exportToExcel, formatDateIndo, formatRupiah } from '../../lib/export-utils';
 import { Pagination } from '../../components/Pagination';
+import { QueryErrorAlert } from '../../components/QueryErrorAlert';
 import {
   Users,
   Search,
@@ -33,6 +34,9 @@ export const ClientPage: React.FC = () => {
   const [detailClient, setDetailClient] = useState<any | null>(null);
   const [editClient, setEditClient] = useState<any | null>(null);
   const [deleteClient, setDeleteClient] = useState<any | null>(null);
+  const [formError, setFormError] = useState<string | null>(null);
+  const [editError, setEditError] = useState<string | null>(null);
+  const [exportError, setExportError] = useState<unknown>(null);
 
   // Add Form State
   const [formName, setFormName] = useState('');
@@ -49,7 +53,13 @@ export const ClientPage: React.FC = () => {
   const [editAlamat, setEditAlamat] = useState('');
   const [editKeterangan, setEditKeterangan] = useState('');
 
-  const { data: clientsData, isLoading } = useQuery({
+  const {
+    data: clientsData,
+    isLoading,
+    isError,
+    error,
+    refetch,
+  } = useQuery({
     queryKey: ['clientsGrid', search, type, selectedStatus, page, limit],
     queryFn: async () => {
       let url = `/master/clients?page=${page}&limit=${limit}`;
@@ -64,14 +74,6 @@ export const ClientPage: React.FC = () => {
   const items = clientsData?.data || [];
   const meta = clientsData?.meta;
 
-  const formatRupiah = (val: number) => {
-    return new Intl.NumberFormat('id-ID', {
-      style: 'currency',
-      currency: 'IDR',
-      maximumFractionDigits: 0,
-    }).format(val || 0);
-  };
-
   // Mutations
   const createMutation = useMutation({
     mutationFn: async (payload: any) => {
@@ -80,11 +82,9 @@ export const ClientPage: React.FC = () => {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['clientsGrid'] });
       queryClient.invalidateQueries({ queryKey: ['clientsListAll'] });
+      setFormError(null);
       setIsAddOpen(false);
       resetAddForm();
-    },
-    onError: (err: any) => {
-      alert(`Gagal menambah mitra: ${err?.message || 'Terjadi kesalahan sistem'}`);
     },
   });
 
@@ -95,10 +95,8 @@ export const ClientPage: React.FC = () => {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['clientsGrid'] });
       queryClient.invalidateQueries({ queryKey: ['clientsListAll'] });
+      setEditError(null);
       setEditClient(null);
-    },
-    onError: (err: any) => {
-      alert(`Gagal mengupdate mitra: ${err?.message || 'Terjadi kesalahan sistem'}`);
     },
   });
 
@@ -111,9 +109,6 @@ export const ClientPage: React.FC = () => {
       queryClient.invalidateQueries({ queryKey: ['clientsListAll'] });
       setDeleteClient(null);
     },
-    onError: (err: any) => {
-      alert(`Gagal menghapus mitra: ${err?.message || 'Terjadi kesalahan sistem'}`);
-    },
   });
 
   const resetAddForm = () => {
@@ -125,7 +120,21 @@ export const ClientPage: React.FC = () => {
     setFormKeterangan('');
   };
 
+  const handleOpenAdd = () => {
+    setFormError(null);
+    createMutation.reset();
+    setIsAddOpen(true);
+  };
+
+  const handleCloseAdd = () => {
+    setFormError(null);
+    createMutation.reset();
+    setIsAddOpen(false);
+  };
+
   const handleOpenEdit = (client: any) => {
+    setEditError(null);
+    updateMutation.reset();
     setEditClient(client);
     setEditName(client.name);
     setEditType(client.type);
@@ -134,10 +143,28 @@ export const ClientPage: React.FC = () => {
     setEditKeterangan(client.keterangan || '');
   };
 
+  const handleCloseEdit = () => {
+    setEditError(null);
+    updateMutation.reset();
+    setEditClient(null);
+  };
+
+  const handleOpenDelete = (client: any) => {
+    deleteMutation.reset();
+    setDeleteClient(client);
+  };
+
+  const handleCloseDelete = () => {
+    deleteMutation.reset();
+    setDeleteClient(null);
+  };
+
   const handleSaveAdd = (e: React.FormEvent) => {
     e.preventDefault();
+    setFormError(null);
+    createMutation.reset();
     if (!formName.trim()) {
-      alert('Nama mitra wajib diisi');
+      setFormError('Nama mitra wajib diisi.');
       return;
     }
     createMutation.mutate({
@@ -152,8 +179,11 @@ export const ClientPage: React.FC = () => {
 
   const handleSaveEdit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (!editClient) return;
+    setEditError(null);
+    updateMutation.reset();
     if (!editName.trim()) {
-      alert('Nama mitra wajib diisi');
+      setEditError('Nama mitra wajib diisi.');
       return;
     }
     updateMutation.mutate({
@@ -169,22 +199,25 @@ export const ClientPage: React.FC = () => {
   };
 
   const handleExportExcel = async () => {
+    setExportError(null);
     let dataToExport = items;
     try {
       if (meta?.total && meta.total > items.length) {
         let url = `/master/clients?limit=3000&page=1`;
         if (search) url += `&search=${encodeURIComponent(search)}`;
         if (type) url += `&type=${type}`;
+        if (selectedStatus) url += `&status=${selectedStatus}`;
         const res: any = await apiClient.get(url);
         if (res?.data && Array.isArray(res.data)) dataToExport = res.data;
         else if (Array.isArray(res)) dataToExport = res;
       }
-    } catch {
-      // fallback
+    } catch (err) {
+      setExportError(err);
+      return;
     }
 
     if (!dataToExport || dataToExport.length === 0) {
-      alert('Tidak ada data mitra untuk diekspor');
+      setExportError('Tidak ada data mitra untuk diekspor.');
       return;
     }
 
@@ -220,9 +253,9 @@ export const ClientPage: React.FC = () => {
     <div className="space-y-6">
       {/* Page Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h2 className="text-2xl font-bold text-slate-800 tracking-tight flex items-center space-x-2">
-            <Users className="w-6 h-6 text-emerald-600" />
+        <div className="min-w-0">
+          <h2 className="text-2xl font-bold text-slate-800 tracking-tight flex items-center gap-2">
+            <Users aria-hidden="true" className="w-6 h-6 text-emerald-600 shrink-0" />
             <span>Data Pelanggan & Mitra Usaha</span>
           </h2>
           <p className="text-sm text-slate-500 mt-0.5">
@@ -230,42 +263,48 @@ export const ClientPage: React.FC = () => {
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <ExportButtonGroup onExportExcel={handleExportExcel} />
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <ExportButtonGroup onExportExcel={handleExportExcel} disabled={isLoading || items.length === 0} />
           <button
-            onClick={() => setIsAddOpen(true)}
-            className="flex items-center space-x-2 px-4 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold rounded-xl shadow-sm transition-colors text-sm"
+            type="button"
+            onClick={handleOpenAdd}
+            className="flex items-center gap-2 px-4 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold rounded-xl shadow-sm transition-colors text-sm cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:ring-offset-2"
           >
-            <Plus className="w-4 h-4" />
+            <Plus aria-hidden="true" className="w-4 h-4" />
             <span>Tambah Mitra</span>
           </button>
         </div>
       </div>
 
+      {isError && <QueryErrorAlert error={error} onRetry={refetch} />}
+      {Boolean(exportError) && <QueryErrorAlert title="Gagal mengekspor data mitra" error={exportError} />}
+
       {/* Filter & Search Bar */}
       <div className="bg-white p-3.5 sm:p-4 rounded-2xl border border-slate-200 shadow-sm flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
-        <div className="relative flex-1">
-          <Search className="w-4 h-4 text-slate-400 absolute left-3 top-3.5" />
+        <div className="relative flex-1 min-w-0">
+          <Search aria-hidden="true" className="w-4 h-4 text-slate-400 absolute left-3 top-3.5" />
           <input
             type="text"
+            aria-label="Cari mitra berdasarkan nama, alamat, telepon, atau kode"
             value={search}
             onChange={(e) => {
               setSearch(e.target.value);
               setPage(1);
             }}
             placeholder="Cari nama mitra, alamat, telepon, atau kode..."
-            className="w-full pl-9 pr-4 py-2.5 text-xs border border-slate-200 rounded-xl focus:ring-1 focus:ring-emerald-500 focus:outline-none bg-slate-50 min-h-[40px]"
+            className="w-full pl-9 pr-4 py-2.5 text-xs border border-slate-200 rounded-xl focus:ring-1 focus:ring-emerald-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 bg-slate-50 min-h-[40px]"
           />
         </div>
 
         <div className="w-full sm:w-56">
           <select
+            aria-label="Filter tipe mitra"
             value={type}
             onChange={(e) => {
               setType(e.target.value);
               setPage(1);
             }}
-            className="w-full px-3 py-2 border border-slate-200 rounded-xl text-xs font-semibold text-slate-700 bg-slate-50 focus:outline-none focus:ring-1 focus:ring-emerald-500 min-h-[40px]"
+            className="w-full px-3 py-2 border border-slate-200 rounded-xl text-xs font-semibold text-slate-700 bg-slate-50 focus:outline-none focus:ring-1 focus:ring-emerald-500 focus-visible:ring-2 focus-visible:ring-emerald-500 min-h-[40px]"
           >
             <option value="">Semua Tipe Mitra</option>
             <option value="Peternak">Peternak (Supplier)</option>
@@ -278,12 +317,13 @@ export const ClientPage: React.FC = () => {
 
         <div className="w-full sm:w-52">
           <select
+            aria-label="Filter status mitra"
             value={selectedStatus}
             onChange={(e) => {
               setSelectedStatus(e.target.value);
               setPage(1);
             }}
-            className="w-full px-3 py-2 border border-slate-200 rounded-xl text-xs font-semibold text-slate-700 bg-slate-50 focus:outline-none focus:ring-1 focus:ring-emerald-500 min-h-[40px]"
+            className="w-full px-3 py-2 border border-slate-200 rounded-xl text-xs font-semibold text-slate-700 bg-slate-50 focus:outline-none focus:ring-1 focus:ring-emerald-500 focus-visible:ring-2 focus-visible:ring-emerald-500 min-h-[40px]"
           >
             <option value="">Semua Status (Aktif & Dihapus)</option>
             <option value="aktif">Aktif (Bisa Transaksi)</option>
@@ -319,7 +359,7 @@ export const ClientPage: React.FC = () => {
               ) : items.length === 0 ? (
                 <tr>
                   <td colSpan={9} className="p-8 text-center text-slate-400">
-                    Tidak ditemukan mitra yang sesuai.
+                    Tidak ada mitra yang sesuai dengan filter saat ini.
                   </td>
                 </tr>
               ) : (
@@ -334,7 +374,7 @@ export const ClientPage: React.FC = () => {
                           : 'hover:bg-slate-50'
                       }`}
                     >
-                      <td className="p-4 font-mono text-xs font-bold text-slate-600">{c.code || '-'}</td>
+                      <td className="p-4 font-mono tabular-nums text-xs font-bold text-slate-600">{c.code || '-'}</td>
                       <td className="p-4 font-semibold text-slate-800">
                         <span>{c.name}</span>
                       </td>
@@ -355,10 +395,10 @@ export const ClientPage: React.FC = () => {
                           {c.type}
                         </span>
                       </td>
-                      <td className="p-4 text-slate-600 text-xs">
+                      <td className="p-4 text-slate-600 text-xs tabular-nums">
                         {c.phone ? (
                           <div className="flex items-center space-x-1.5">
-                            <Phone className="w-3.5 h-3.5 text-slate-400" />
+                            <Phone aria-hidden="true" className="w-3.5 h-3.5 text-slate-400 shrink-0" />
                             <span>{c.phone}</span>
                           </div>
                         ) : (
@@ -366,26 +406,26 @@ export const ClientPage: React.FC = () => {
                         )}
                       </td>
                       <td className="p-4 text-slate-600">
-                        <div className="flex items-center space-x-1.5 truncate max-w-xs text-xs">
-                          <MapPin className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                        <div className="flex items-center space-x-1.5 truncate max-w-xs text-xs min-w-0">
+                          <MapPin aria-hidden="true" className="w-3.5 h-3.5 text-slate-400 shrink-0" />
                           <span className="truncate">{c.alamat || '-'}</span>
                         </div>
                       </td>
-                      <td className="p-4 text-right font-mono font-bold text-slate-800">
+                      <td className="p-4 text-right font-mono tabular-nums font-bold text-slate-800 whitespace-nowrap">
                         {formatRupiah(Number(c.saldoPiutang || 0))}
                       </td>
-                      <td className="p-4 text-right font-mono font-bold text-slate-800">
+                      <td className="p-4 text-right font-mono tabular-nums font-bold text-slate-800 whitespace-nowrap">
                         {formatRupiah(Number(c.saldoHutang || 0))}
                       </td>
                       <td className="p-4 text-center whitespace-nowrap">
                         {isNonaktif ? (
                           <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-rose-100 text-rose-800">
-                            <XCircle className="w-3.5 h-3.5 text-rose-600" />
+                            <XCircle aria-hidden="true" className="w-3.5 h-3.5 text-rose-600" />
                             <span>Nonaktif</span>
                           </span>
                         ) : (
                           <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-800">
-                            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+                            <CheckCircle2 aria-hidden="true" className="w-3.5 h-3.5 text-emerald-600" />
                             <span>Aktif</span>
                           </span>
                         )}
@@ -393,35 +433,41 @@ export const ClientPage: React.FC = () => {
                       <td className="p-4 text-center">
                         <div className="flex items-center justify-center space-x-1">
                           <button
+                            type="button"
                             onClick={() => setDetailClient(c)}
-                        title="Lihat Detail"
-                        className="p-1.5 text-slate-400 hover:text-emerald-600 hover:bg-emerald-50 rounded-lg transition-colors"
-                      >
-                        <Eye className="w-4 h-4" />
-                      </button>
-                      <button
-                        onClick={() => handleOpenEdit(c)}
-                        title="Edit Mitra"
-                        className="p-1.5 text-slate-400 hover:text-blue-600 hover:bg-blue-50 rounded-lg transition-colors"
-                      >
-                        <Edit2 className="w-4 h-4" />
-                      </button>
-                      <button
-                        onClick={() => setDeleteClient(c)}
-                        title="Hapus / Nonaktifkan"
-                        className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
-                    </div>
-                  </td>
-                </tr>
-              );
-            })
-          )}
-        </tbody>
-      </table>
-    </div>
+                            aria-label={`Lihat detail ${c.name}`}
+                            title="Lihat Detail"
+                            className="p-1.5 text-slate-400 hover:text-emerald-600 hover:bg-emerald-50 rounded-lg transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
+                          >
+                            <Eye aria-hidden="true" className="w-4 h-4" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleOpenEdit(c)}
+                            aria-label={`Edit mitra ${c.name}`}
+                            title="Edit Mitra"
+                            className="p-1.5 text-slate-400 hover:text-blue-600 hover:bg-blue-50 rounded-lg transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+                          >
+                            <Edit2 aria-hidden="true" className="w-4 h-4" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleOpenDelete(c)}
+                            aria-label={`Hapus mitra ${c.name}`}
+                            title="Hapus / Nonaktifkan"
+                            className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500"
+                          >
+                            <Trash2 aria-hidden="true" className="w-4 h-4" />
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })
+              )}
+            </tbody>
+          </table>
+        </div>
 
         {/* Pagination Bar */}
         <Pagination
@@ -442,24 +488,33 @@ export const ClientPage: React.FC = () => {
       {/* MODAL: TAMBAH MITRA                                      */}
       {/* ========================================================= */}
       {isAddOpen && (
-        <div className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl shadow-xl w-full max-w-lg border border-slate-100 overflow-hidden animate-in fade-in zoom-in-95 duration-150">
-            <div className="p-5 border-b border-slate-100 flex items-center justify-between">
-              <div className="flex items-center space-x-2">
-                <Users className="w-5 h-5 text-emerald-600" />
-                <h3 className="font-bold text-slate-800 text-lg">Tambah Mitra Baru</h3>
+        <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl shadow-xl w-full max-w-lg max-h-[90vh] border border-slate-100 flex flex-col overflow-hidden">
+            <div className="p-5 border-b border-slate-100 flex items-center justify-between gap-3">
+              <div className="flex items-center space-x-2 min-w-0">
+                <Users aria-hidden="true" className="w-5 h-5 text-emerald-600 shrink-0" />
+                <h3 className="font-bold text-slate-800 text-lg truncate">Tambah Mitra Baru</h3>
               </div>
               <button
-                onClick={() => setIsAddOpen(false)}
-                className="p-1 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100"
+                type="button"
+                aria-label="Tutup modal"
+                onClick={handleCloseAdd}
+                className="p-1 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 shrink-0"
               >
-                <X className="w-5 h-5" />
+                <X aria-hidden="true" className="w-5 h-5" />
               </button>
             </div>
 
-            <form onSubmit={handleSaveAdd} className="p-6 space-y-4 text-sm">
-              <div className="grid grid-cols-2 gap-4">
-                <div className="col-span-2">
+            <form onSubmit={handleSaveAdd} className="p-6 space-y-4 text-sm overflow-y-auto">
+              {(formError || createMutation.isError) && (
+                <QueryErrorAlert
+                  title="Gagal menambah mitra"
+                  error={formError || createMutation.error}
+                />
+              )}
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div className="sm:col-span-2">
                   <label className="block text-xs font-semibold text-slate-600 mb-1">
                     Nama Mitra / Peternak / Toko <span className="text-rose-500">*</span>
                   </label>
@@ -501,7 +556,7 @@ export const ClientPage: React.FC = () => {
                   />
                 </div>
 
-                <div className="col-span-2">
+                <div className="sm:col-span-2">
                   <label className="block text-xs font-semibold text-slate-600 mb-1">No. Handphone / WhatsApp</label>
                   <input
                     type="text"
@@ -512,7 +567,7 @@ export const ClientPage: React.FC = () => {
                   />
                 </div>
 
-                <div className="col-span-2">
+                <div className="sm:col-span-2">
                   <label className="block text-xs font-semibold text-slate-600 mb-1">Alamat / Lokasi Kandang</label>
                   <textarea
                     rows={2}
@@ -523,7 +578,7 @@ export const ClientPage: React.FC = () => {
                   />
                 </div>
 
-                <div className="col-span-2">
+                <div className="sm:col-span-2">
                   <label className="block text-xs font-semibold text-slate-600 mb-1">Keterangan Tambahan</label>
                   <input
                     type="text"
@@ -538,15 +593,15 @@ export const ClientPage: React.FC = () => {
               <div className="pt-4 border-t border-slate-100 flex items-center justify-end space-x-3">
                 <button
                   type="button"
-                  onClick={() => setIsAddOpen(false)}
-                  className="px-4 py-2 border border-slate-200 rounded-xl text-slate-600 hover:bg-slate-50 font-semibold"
+                  onClick={handleCloseAdd}
+                  className="px-4 py-2 border border-slate-200 rounded-xl text-slate-600 hover:bg-slate-50 font-semibold cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-400"
                 >
                   Batal
                 </button>
                 <button
                   type="submit"
                   disabled={createMutation.isPending}
-                  className="px-5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl font-semibold shadow-sm transition-colors disabled:opacity-50"
+                  className="px-5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl font-semibold shadow-sm transition-colors disabled:opacity-50 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:ring-offset-2"
                 >
                   {createMutation.isPending ? 'Menyimpan...' : 'Simpan Mitra'}
                 </button>
@@ -560,65 +615,67 @@ export const ClientPage: React.FC = () => {
       {/* MODAL: DETAIL MITRA                                       */}
       {/* ========================================================= */}
       {detailClient && (
-        <div className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl shadow-xl w-full max-w-lg border border-slate-100 overflow-hidden animate-in fade-in zoom-in-95 duration-150">
-            <div className="p-5 border-b border-slate-100 flex items-center justify-between">
-              <div className="flex items-center space-x-2">
-                <UserCheck className="w-5 h-5 text-emerald-600" />
-                <h3 className="font-bold text-slate-800 text-lg">Informasi Detail Mitra</h3>
+        <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl shadow-xl w-full max-w-lg max-h-[90vh] border border-slate-100 flex flex-col overflow-hidden">
+            <div className="p-5 border-b border-slate-100 flex items-center justify-between gap-3">
+              <div className="flex items-center space-x-2 min-w-0">
+                <UserCheck aria-hidden="true" className="w-5 h-5 text-emerald-600 shrink-0" />
+                <h3 className="font-bold text-slate-800 text-lg truncate">Informasi Detail Mitra</h3>
               </div>
               <button
+                type="button"
+                aria-label="Tutup modal"
                 onClick={() => setDetailClient(null)}
-                className="p-1 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100"
+                className="p-1 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 shrink-0"
               >
-                <X className="w-5 h-5" />
+                <X aria-hidden="true" className="w-5 h-5" />
               </button>
             </div>
 
-            <div className="p-6 space-y-4 text-sm">
-              <div className="flex items-center justify-between pb-3 border-b border-slate-100">
-                <div>
-                  <h4 className="font-bold text-slate-800 text-base">{detailClient.name}</h4>
-                  <p className="text-xs font-mono text-slate-500">Kode: {detailClient.code || '-'}</p>
+            <div className="p-6 space-y-4 text-sm overflow-y-auto">
+              <div className="flex items-center justify-between gap-3 pb-3 border-b border-slate-100">
+                <div className="min-w-0">
+                  <h4 className="font-bold text-slate-800 text-base truncate">{detailClient.name}</h4>
+                  <p className="text-xs font-mono tabular-nums text-slate-500">Kode: {detailClient.code || '-'}</p>
                 </div>
-                <span className="px-3 py-1 rounded-full text-xs font-bold bg-emerald-100 text-emerald-800">
+                <span className="px-3 py-1 rounded-full text-xs font-bold bg-emerald-100 text-emerald-800 shrink-0">
                   {detailClient.type}
                 </span>
               </div>
 
-              <div className="grid grid-cols-2 gap-4 text-xs">
-                <div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
+                <div className="min-w-0">
                   <p className="text-slate-400 font-medium">No. Telepon / WA</p>
-                  <p className="text-slate-700 font-semibold mt-0.5">{detailClient.phone || '-'}</p>
+                  <p className="text-slate-700 font-semibold mt-0.5 tabular-nums">{detailClient.phone || '-'}</p>
                 </div>
-                <div>
+                <div className="min-w-0">
                   <p className="text-slate-400 font-medium">Terdaftar Sejak</p>
-                  <p className="text-slate-700 font-semibold mt-0.5">
-                    {detailClient.createdAt ? new Date(detailClient.createdAt).toLocaleDateString('id-ID') : '-'}
+                  <p className="text-slate-700 font-semibold mt-0.5 tabular-nums">
+                    {formatDateIndo(detailClient.createdAt)}
                   </p>
                 </div>
-                <div className="col-span-2">
+                <div className="sm:col-span-2 min-w-0">
                   <p className="text-slate-400 font-medium">Alamat Lengkap</p>
-                  <p className="text-slate-700 font-semibold mt-0.5">{detailClient.alamat || '-'}</p>
+                  <p className="text-slate-700 font-semibold mt-0.5 break-words">{detailClient.alamat || '-'}</p>
                 </div>
-                <div className="col-span-2">
+                <div className="sm:col-span-2 min-w-0">
                   <p className="text-slate-400 font-medium">Keterangan</p>
-                  <p className="text-slate-700 font-semibold mt-0.5">{detailClient.keterangan || '-'}</p>
+                  <p className="text-slate-700 font-semibold mt-0.5 break-words">{detailClient.keterangan || '-'}</p>
                 </div>
               </div>
 
               {/* Financial Balances Card */}
-              <div className="grid grid-cols-2 gap-3 pt-2">
-                <div className="p-3 rounded-xl bg-blue-50 border border-blue-200">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2">
+                <div className="p-3 rounded-xl bg-blue-50 border border-blue-200 min-w-0">
                   <p className="text-[11px] font-semibold text-blue-700">Saldo Piutang (Bon)</p>
-                  <p className="text-base font-bold font-mono text-blue-900 mt-1">
+                  <p className="text-base font-bold font-mono tabular-nums text-blue-900 mt-1">
                     {formatRupiah(Number(detailClient.saldoPiutang || 0))}
                   </p>
                   <p className="text-[10px] text-blue-600 mt-0.5">Tagihan kita ke mitra ini</p>
                 </div>
-                <div className="p-3 rounded-xl bg-amber-50 border border-amber-200">
+                <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 min-w-0">
                   <p className="text-[11px] font-semibold text-amber-700">Saldo Hutang</p>
-                  <p className="text-base font-bold font-mono text-amber-900 mt-1">
+                  <p className="text-base font-bold font-mono tabular-nums text-amber-900 mt-1">
                     {formatRupiah(Number(detailClient.saldoHutang || 0))}
                   </p>
                   <p className="text-[10px] text-amber-600 mt-0.5">Kewajiban kita ke mitra ini</p>
@@ -628,8 +685,9 @@ export const ClientPage: React.FC = () => {
 
             <div className="p-4 bg-slate-50 border-t border-slate-100 flex justify-end">
               <button
+                type="button"
                 onClick={() => setDetailClient(null)}
-                className="px-4 py-2 bg-slate-200 hover:bg-slate-300 text-slate-700 rounded-xl font-semibold text-xs transition-colors"
+                className="px-4 py-2 bg-slate-200 hover:bg-slate-300 text-slate-700 rounded-xl font-semibold text-xs transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-400"
               >
                 Tutup
               </button>
@@ -642,22 +700,31 @@ export const ClientPage: React.FC = () => {
       {/* MODAL: EDIT MITRA                                         */}
       {/* ========================================================= */}
       {editClient && (
-        <div className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl shadow-xl w-full max-w-lg border border-slate-100 overflow-hidden animate-in fade-in zoom-in-95 duration-150">
-            <div className="p-5 border-b border-slate-100 flex items-center justify-between">
-              <div className="flex items-center space-x-2">
-                <Edit2 className="w-5 h-5 text-blue-600" />
-                <h3 className="font-bold text-slate-800 text-lg">Edit Data Mitra</h3>
+        <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl shadow-xl w-full max-w-lg max-h-[90vh] border border-slate-100 flex flex-col overflow-hidden">
+            <div className="p-5 border-b border-slate-100 flex items-center justify-between gap-3">
+              <div className="flex items-center space-x-2 min-w-0">
+                <Edit2 aria-hidden="true" className="w-5 h-5 text-blue-600 shrink-0" />
+                <h3 className="font-bold text-slate-800 text-lg truncate">Edit Data Mitra</h3>
               </div>
               <button
-                onClick={() => setEditClient(null)}
-                className="p-1 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100"
+                type="button"
+                aria-label="Tutup modal"
+                onClick={handleCloseEdit}
+                className="p-1 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 shrink-0"
               >
-                <X className="w-5 h-5" />
+                <X aria-hidden="true" className="w-5 h-5" />
               </button>
             </div>
 
-            <form onSubmit={handleSaveEdit} className="p-6 space-y-4 text-sm">
+            <form onSubmit={handleSaveEdit} className="p-6 space-y-4 text-sm overflow-y-auto">
+              {(editError || updateMutation.isError) && (
+                <QueryErrorAlert
+                  title="Gagal memperbarui data mitra"
+                  error={editError || updateMutation.error}
+                />
+              )}
+
               <div>
                 <label className="block text-xs font-semibold text-slate-600 mb-1">
                   Nama Mitra / Toko <span className="text-rose-500">*</span>
@@ -721,15 +788,15 @@ export const ClientPage: React.FC = () => {
               <div className="pt-4 border-t border-slate-100 flex items-center justify-end space-x-3">
                 <button
                   type="button"
-                  onClick={() => setEditClient(null)}
-                  className="px-4 py-2 border border-slate-200 rounded-xl text-slate-600 hover:bg-slate-50 font-semibold"
+                  onClick={handleCloseEdit}
+                  className="px-4 py-2 border border-slate-200 rounded-xl text-slate-600 hover:bg-slate-50 font-semibold cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-400"
                 >
                   Batal
                 </button>
                 <button
                   type="submit"
                   disabled={updateMutation.isPending}
-                  className="px-5 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl font-semibold shadow-sm transition-colors disabled:opacity-50"
+                  className="px-5 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl font-semibold shadow-sm transition-colors disabled:opacity-50 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2"
                 >
                   {updateMutation.isPending ? 'Memperbarui...' : 'Simpan Perubahan'}
                 </button>
@@ -743,35 +810,45 @@ export const ClientPage: React.FC = () => {
       {/* MODAL: HAPUS MITRA (SOFT / SAFE DELETE)                    */}
       {/* ========================================================= */}
       {deleteClient && (
-        <div className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl shadow-xl w-full max-w-md border border-slate-100 overflow-hidden animate-in fade-in zoom-in-95 duration-150">
+        <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl shadow-xl w-full max-w-md border border-slate-100 overflow-hidden">
             <div className="p-6 text-center">
               <div className="w-12 h-12 rounded-full bg-rose-100 text-rose-600 flex items-center justify-center mx-auto mb-4">
-                <AlertTriangle className="w-6 h-6" />
+                <AlertTriangle aria-hidden="true" className="w-6 h-6" />
               </div>
               <h3 className="font-bold text-slate-800 text-lg mb-2">Hapus / Nonaktifkan Mitra?</h3>
               <p className="text-xs text-slate-500 mb-4">
                 Apakah Anda yakin ingin menghapus atau menonaktifkan data mitra{' '}
                 <span className="font-bold text-slate-700">{deleteClient.name}</span> ({deleteClient.type})?
               </p>
-              <div className="bg-amber-50 border border-amber-200 rounded-xl p-3 text-left mb-6">
+              <div className="bg-amber-50 border border-amber-200 rounded-xl p-3 text-left mb-4">
                 <p className="text-[11px] text-amber-800">
                   <span className="font-bold">Keamanan Data ERP:</span> Jika mitra ini memiliki riwayat transaksi,
                   sistem akan menandainya secara nonaktif tanpa menghapus jejak pembukuan keuangan.
                 </p>
               </div>
 
-              <div className="flex items-center justify-center space-x-3">
+              {deleteMutation.isError && (
+                <QueryErrorAlert
+                  title="Gagal menghapus mitra"
+                  error={deleteMutation.error}
+                  className="mb-4 text-left"
+                />
+              )}
+
+              <div className="flex items-center justify-center space-x-3 mt-6">
                 <button
-                  onClick={() => setDeleteClient(null)}
-                  className="px-4 py-2 border border-slate-200 rounded-xl text-slate-600 hover:bg-slate-50 font-semibold text-xs"
+                  type="button"
+                  onClick={handleCloseDelete}
+                  className="px-4 py-2 border border-slate-200 rounded-xl text-slate-600 hover:bg-slate-50 font-semibold text-xs cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-400"
                 >
                   Batal
                 </button>
                 <button
+                  type="button"
                   onClick={() => deleteMutation.mutate(deleteClient.id)}
                   disabled={deleteMutation.isPending}
-                  className="px-5 py-2 bg-rose-600 hover:bg-rose-700 text-white rounded-xl font-semibold text-xs shadow-sm transition-colors disabled:opacity-50"
+                  className="px-5 py-2 bg-rose-600 hover:bg-rose-700 text-white rounded-xl font-semibold text-xs shadow-sm transition-colors disabled:opacity-50 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500 focus-visible:ring-offset-2"
                 >
                   {deleteMutation.isPending ? 'Memproses...' : 'Ya, Hapus Mitra'}
                 </button>
